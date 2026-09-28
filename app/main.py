@@ -1,7 +1,8 @@
-"""Local HTTP entry point; audio and image processing remain deferred."""
+"""Local upload, probe, and opt-in normalization endpoints."""
 
 from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import Lock
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -9,7 +10,8 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import Settings, load_settings
 from app.diagnostics import data_status, system_status
-from app.storage import UploadError, read_session
+from app.storage import LECTURE_ID, UploadError, read_session, safe_path, save_processing
+from app.normalization import normalize_audio, file_hash
 from app.uploads import receive_lecture
 
 
@@ -19,6 +21,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.settings = settings if settings is not None else load_settings()
         # Keep diagnostics reachable even when data permissions need attention.
         data_status(application.state.settings.data_root)
+        application.state.processing_lock = Lock()
+        # A local worker cannot survive restart. Never silently resume or claim
+        # success for a previously running normalization request.
+        try:
+            lectures = safe_path(application.state.settings.data_root, "lectures")
+            directories = list(lectures.iterdir()) if lectures.is_dir() else []
+        except (UploadError, OSError):
+            directories = []
+        for directory in directories:
+            if LECTURE_ID.fullmatch(directory.name):
+                try:
+                    session = read_session(application.state.settings, directory.name)
+                    processing = session.get("audio_processing")
+                    if isinstance(processing, dict) and processing.get("status") == "running":
+                        save_processing(application.state.settings, session, {
+                            **processing, "status": "interrupted", "success": False,
+                            "error": "Audio processing was interrupted by server restart. Original retained.",
+                        })
+                except (UploadError, OSError):
+                    pass
         yield
 
     application = FastAPI(title="Recora", lifespan=lifespan)
@@ -61,6 +83,50 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.get("/api/lectures/{lecture_id}")
     def lecture(lecture_id: str):
         return read_session(application.state.settings, lecture_id)
+
+    @application.post("/api/lectures/{lecture_id}/normalize")
+    def normalize(lecture_id: str):
+        # FastAPI executes this synchronous handler in its existing threadpool.
+        # GET status remains responsive; no durable queue/background framework.
+        lock = application.state.processing_lock
+        if not lock.acquire(blocking=False):
+            raise UploadError(409, "Another audio processing request is active. Try again when it finishes.")
+        try:
+            current_settings = application.state.settings
+            session = read_session(current_settings, lecture_id)
+            session = save_processing(current_settings, session, {"status": "running", "success": False, "error": None})
+            processing = normalize_audio(current_settings, session)
+            return save_processing(current_settings, session, processing)
+        except OSError as exc:
+            raise UploadError(503, "Processing metadata could not be saved. Original retained; check local storage.") from exc
+        finally:
+            lock.release()
+
+    @application.get("/api/lectures/{lecture_id}/processed-audio")
+    def processed_audio(lecture_id: str):
+        current_settings = application.state.settings
+        session = read_session(current_settings, lecture_id)
+        processing = session.get("audio_processing", {})
+        if not isinstance(processing, dict):
+            raise UploadError(404, "No verified processed audio is available.")
+        run_id = processing.get("run_id", "")
+        if not processing.get("success") or not isinstance(run_id, str) or not LECTURE_ID.fullmatch(run_id):
+            raise UploadError(404, "No verified processed audio is available.")
+        if processing.get("status") == "not_needed" and processing.get("output_source") == "original":
+            filename = session.get("original_audio_filename")
+            if not isinstance(filename, str):
+                raise UploadError(503, "Original audio metadata is unavailable.")
+            original = safe_path(current_settings.data_root, "lectures", lecture_id, "original", "audio", filename)
+            try:
+                if file_hash(original) != processing.get("output_sha256"):
+                    raise UploadError(503, "Original integrity check failed. Download refused.")
+            except OSError as exc:
+                raise UploadError(404, "Original audio is unavailable.") from exc
+            return FileResponse(original, media_type="application/octet-stream", filename=filename)
+        path = safe_path(current_settings.data_root, "lectures", lecture_id, "processed", run_id, "normalized.m4a")
+        if not path.is_file():
+            raise UploadError(404, "Processed audio is unavailable.")
+        return FileResponse(path, media_type="audio/mp4", filename="normalized.m4a")
 
     return application
 

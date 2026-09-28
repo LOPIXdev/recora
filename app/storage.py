@@ -204,3 +204,19 @@ def save_probe(settings: Settings, session: dict, probe: dict) -> dict:
         stream.write("\n")
     pending.replace(final)
     return updated
+
+
+def save_processing(settings: Settings, session: dict, processing: dict) -> dict:
+    updated = {**session, "audio_processing": processing,
+               "processing_status": "processing" if processing["status"] == "running" else
+                   "normalization_not_needed" if processing["status"] == "not_needed" else
+                   "processed" if processing.get("success") else "processing_failed",
+               "errors": [] if processing.get("success") or processing["status"] == "running"
+                   else [processing["error"]]}
+    pending = safe_path(settings.data_root, "lectures", session["lecture_id"], "processing.pending.json")
+    final = safe_path(settings.data_root, "lectures", session["lecture_id"], "session.json")
+    with pending.open("x", encoding="utf-8") as stream:
+        json.dump(updated, stream, ensure_ascii=False, indent=2, allow_nan=False)
+        stream.write("\n")
+    pending.replace(final)
+    return updated

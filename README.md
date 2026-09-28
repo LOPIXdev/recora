@@ -13,8 +13,8 @@ authentication, or cloud deployment. Photos are stored only; processing is defer
 
 The current implementation provides a small mobile-first lecture upload page,
 health/environment diagnostics, secure session uploads, read-only audio probing,
-and metadata retrieval.
-Audio processing, photo processing, and ZIP exports are not implemented yet.
+opt-in conservative normalization, and metadata retrieval/downloads.
+Segmentation, photo processing, and ZIP exports remain deferred.
 
 ## Run on Windows
 
@@ -104,7 +104,7 @@ If a custom data root is inside the repository, add it to `.gitignore` before
 storing media there; `/data/` is already ignored.
 
 ffprobe is required for successful audio checks; missing tools do not prevent
-upload acceptance. FFmpeg is required only for later audio processing.
+upload acceptance. FFmpeg is required for opt-in normalization.
 If missing, install a Windows FFmpeg distribution manually,
 then put its `bin` directory on PATH and restart the server, or set both executable
 paths in `config.local.json`. Recora never installs or modifies system FFmpeg.
@@ -178,7 +178,7 @@ Extensions and supplied MIME types must agree with the allowlists. Missing MIME
 headers and `application/octet-stream` are accepted for browser compatibility.
 After acceptance, a read-only ffprobe check runs in the existing worker thread
 with a 30-second timeout. The POST waits for this check; other requests remain
-responsive. No audio transforms, EXIF reading, or re-encoding occur.
+responsive. Upload alone does not request normalization; EXIF reading remains deferred.
 
 ### Audio probe (Step 2.1)
 
@@ -216,7 +216,7 @@ and absolute external paths are disabled. Raw stderr (up to 4,096 characters) is
 kept only in private `probe.stderr.txt` beside session metadata, never in API/UI
 responses. These options follow the [official ffprobe documentation](https://ffmpeg.org/ffprobe.html)
 and [MOV demuxer documentation](https://ffmpeg.org/ffmpeg-formats.html#mov_002fmp4_002f3gp).
-No generic job framework, normalization, or segmentation is introduced.
+The probe itself does not transform audio.
 
 Validation failures return 422, unsupported types 415, limit violations 413,
 malformed/interrupted bodies 400, ID collisions 409, and storage problems 503.
@@ -226,6 +226,102 @@ published, originals are retained even if the client disconnects before seeing
 the response. Unsafe filesystem links cause writes/cleanup to be refused rather
 than followed; local storage problems may require manual inspection.
 
+## Conservative normalization (Step 2.2)
+
+After upload, **Normalize audio** checks whether a modest low-level boost is useful. Uploads remain unchanged
+and normalization defaults to off. Existing probed lectures can also use
+`POST /api/lectures/<lecture_id>/normalize`; the request waits for processing.
+FastAPI runs it in its existing threadpool, keeping health/status readable. One
+normalization runs at a time; concurrent requests return 409. Use one Uvicorn worker.
+There is no durable queue, automatic retry, or automatic resume. Restart changes
+stored `running` attempts to `interrupted`.
+
+The method is `ebu_r128_low_level_boost_v2` (policy version 2):
+
+1. Verify the original SHA-256 and freshly probe its selected audio stream.
+2. Fully decode and measure with FFmpeg
+   `loudnorm=I=-26:TP=-3:LRA=50:print_format=json`, sending output to the null muxer.
+   Only the **input** EBU R128 measurements are used; this pass creates no audio file.
+3. Leave inputs at **-30 LUFS or louder unchanged**. For measured inputs below
+   -30 LUFS, compute `max(0, min(-26 - input_LUFS, 3, -3 - input_true_peak))` dB,
+   round downward to 0.001 dB, and skip gains below **0.5 dB**. Below-gate loudness
+   also skips. Negative gain is never applied, including to enforce a peak ceiling.
+   This is a conservative eligibility rule, not an intelligibility/quality score.
+4. **On skip, return the original bytes**: no volume filter, AAC re-encode, resampling,
+   metadata stripping, or derived audio file. Recheck SHA-256, record `status: not_needed`,
+   `output_source: original`, and the decision reason. Durations are exactly identical
+   because the download is the original. The UI says normalization was skipped.
+5. **Only for a useful positive gain**, apply `volume=<gain>dB:precision=double` and
+   encode AAC-LC in M4A with the native `aac` encoder: 128,000 bit/s mono or
+   192,000 bit/s stereo, `-profile:a aac_low -movflags +faststart -f ipod`. Preserve channels and the
+   source sample rate if AAC supports it, otherwise resample to 48,000 Hz at normal
+   playback speed. Source rates outside 7,350–192,000 Hz and greater than two channels
+   are refused rather than treated as ordinary mono/stereo lecture audio.
+6. Probe and fully decode/measure the encoded file, verify duration/start time,
+   format, nonempty size, and original SHA-256 again, then publish the final name.
+
+The two measurement scans justify reading the recording before/after encoding;
+only the constant gain pass alters audio. This avoids `loudnorm`'s documented
+fallback from linear to dynamic normalization. There is no compressor, limiter,
+EQ, denoise, trimming, silence removal, or speed change. Original pauses keep their
+positions and duration; AAC can add ordinary codec padding/ringing. Constant gain
+also raises existing room noise and cannot recover clipped or distant speech.
+Boost is capped at 3 dB, so exceptionally quiet recordings may stay below target.
+
+True peak is planned for -3 dBTP headroom. The encoded copy is rejected if its
+measured peak exceeds -1 dBTP; peaks between -3 and -1 generate a codec-overshoot
+warning. Existing usable recordings are never attenuated to hit a LUFS or peak
+target; insufficient peak headroom simply prevents amplification. Existing clipped
+peaks can be flagged, but the original is retained without an attempted repair.
+The measurement is diagnostic and does not certify perceived speech quality.
+The [official FFmpeg loudnorm documentation](https://www.ffmpeg.org/ffmpeg-filters.html#loudnorm)
+describes the measurements and dynamic fallback.
+
+Duration tolerance is **max(0.05 s, 2,048 / min(input_rate, output_rate))**: a fixed
+two-frame AAC allowance, never a percentage of lecture length, for amplified copies.
+Skipped recordings use byte identity and zero timing tolerance. Derived output audio must
+also start within this tolerance of media-relative zero. Mismatch fails processing,
+records a warning, and keeps the partial file unpublished. Conflicting source
+duration estimates are refused. There are no seek/trim/shortest/tempo arguments.
+
+All invocations use argument arrays, `shell=False`, native Windows executables,
+file-only input protocols, MOV/MP3/WAV/AAC demuxers, and disabled MOV external tracks.
+Selected audio is mapped explicitly; video, subtitles, data, chapters, and input
+tags are omitted from the derived copy. FFmpeg decode errors fail the attempt.
+Per-pass timeout is `min(21,600, max(120, ceil(input_seconds * 2 + 60)))` seconds.
+FFmpeg must include `loudnorm`, `volume`, the native AAC encoder, and the M4A muxer.
+
+Each server-generated run preserves previous attempts:
+
+```text
+data/lectures/<lecture_id>/processed/<run_id>/
+  normalized.m4a           published only after all checks pass
+  processing.json         method, safe parameters, measurements, hashes, timing, status
+  input_analysis.stderr.txt
+  encoding.stderr.txt
+  output_analysis.stderr.txt
+```
+
+Failures can leave `normalized.pending.m4a` for inspection. They retain the original
+and are never exposed as successful downloads. Private stderr tails are bounded
+to 4,096 characters and excluded from API/UI responses. The latest result lives
+in `session.json` as `audio_processing`; older results remain in their run folders.
+The UI shows method, input/output duration, and warnings. Download the latest
+successful result at `GET /api/lectures/<lecture_id>/processed-audio`. When skipped,
+this endpoint verifies the original hash again and downloads the original with its
+stored filename. Earlier rejected/processed run files remain untouched.
+
+Real lecture regression: the 61:31.79 recording measured -27.70 LUFS / -1.39 dBTP.
+The previous policy applied -1.61 dB to force -3 dBTP, then AAC re-encoded it;
+its output measured -29.33 LUFS and was judged worse by the user. Version 2 selects
+`already_usable_level`, gain 0 dB, and returns the original without encoding.
+
+M4A avoids the size of full-length PCM WAV (about 58 MB/hour mono or 86 MB/hour
+stereo at these bitrates, plus small muxing overhead). It is a common AAC container
+and is listed by [OpenAI's audio input API](https://platform.openai.com/docs/api-reference/audio/createTranscription).
+Compatibility and size limits of the particular ChatGPT upload flow still apply;
+Recora adds no API integration. Segmentation is not implemented here.
+
 ## Tests
 
 Tests use the standard library's unittest runner and HTTPX2 for FastAPI's test
@@ -233,6 +329,13 @@ client, following the current [Starlette guidance](https://starlette.dev/testcli
 They use temporary folders, a tiny generated PCM WAV, and mocked audio tools;
 no external audio file or FFmpeg installation is required. A real WAV/invalid-media
 integration check runs when ffprobe is on PATH, otherwise it is explicitly skipped.
+Normalization tests cover positive-only gain, the -30 LUFS eligibility boundary,
+the 0.5 dB minimum adjustment, this lecture's measured levels, byte-identical skips,
+long-lecture timing mismatch rejection, below-gate silence, clipping/timing failures,
+timeouts, original integrity, reruns, status/downloads, and restart handling. Real
+FFmpeg tests generate quiet/loud/silent/stereo fixtures, decode the output, and check
+that pauses remain in place. Set `RECORA_TEST_FFMPEG` and `RECORA_TEST_FFPROBE` to
+portable executable paths, or put both tools on PATH, to run those tests.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt

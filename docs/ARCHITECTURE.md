@@ -1,7 +1,7 @@
 # Recora v1 architecture
 
-Status: diagnostics, lecture uploads, the upload UI, and Step 2.1 audio probing
-are implemented. Audio transforms remain deferred.
+Status: diagnostics, lecture uploads, the upload UI, Step 2.1 audio probing, and
+Step 2.2 opt-in normalization are implemented. Segmentation remains deferred.
 [SCOPE.md](SCOPE.md) defines the v1 responsibilities and invariants.
 
 ## Runtime and module boundaries
@@ -20,21 +20,23 @@ Keep these modules small and concrete:
 | `app/storage.py` | Safe names, lecture/run directories, atomic JSON metadata writes |
 | `app/pipeline.py` | Ordered workflow, progress, failure handling, one active processing run |
 | `app/audio.py` | Safe ffprobe/FFmpeg invocations, probe, optional normalization, quiet detection, export |
+| `app/normalization.py` | Implemented: EBU measurements, bounded gain, AAC output, integrity checks |
 | `app/segmentation.py` | Pure boundary planning and source intervals; no filesystem or subprocess work |
 
 The UI uploads files, displays progress/errors, and lists verified part downloads.
 Routes resolve server-generated lecture/run/part IDs; they never accept arbitrary
-filesystem paths. Processing runs outside request handling so status remains
-responsive. Use a simple in-process worker with one active processing run; report
-busy explicitly. Persist status in JSON. On restart, mark interrupted runs as
-interrupted; do not silently resume them or claim completion.
+filesystem paths. Normalization uses FastAPI's existing threadpool with one active
+request guarded by an in-process lock. Status remains responsive and busy returns
+409. POST waits for completion; there is no durable queue or generic job framework.
+Persist status in JSON. On restart, mark running normalization as interrupted;
+do not silently resume or claim completion. Use one Uvicorn worker.
 
 ## Proposed directory structure
 
 The tree below describes v1's intended structure. Diagnostics, upload/session
-storage, read-only `app/audio.py` probing, and the static upload UI exist;
-normalization, segmentation, processing coordination, and generated outputs
-are future work. FastAPI serves the page at `/` and packaged assets at `/static`;
+storage, read-only `app/audio.py` probing, opt-in `app/normalization.py`, and the
+static upload UI exist. Segmentation and its generated outputs are future work.
+FastAPI serves the page at `/` and packaged assets at `/static`;
 the data root is never mounted. Metadata is rendered with textContent, and only
 validated lecture IDs become status links.
 
@@ -54,6 +56,7 @@ Recora/
     diagnostics.py
     pipeline.py
     audio.py
+    normalization.py
     segmentation.py
     static/
       index.html
@@ -73,10 +76,14 @@ Recora/
         original/
           audio/<safe_name.ext>
           images/<safe_name.ext>  collision suffixes preserve each original
+        processed/
+          <run_id>/
+            normalized.m4a        verified AAC copy; earlier runs preserved
+            processing.json       method, parameters, levels, hashes, timing, status
+            *.stderr.txt          private bounded diagnostics
         generated/
           <run_id>/
             manifest.json         settings, tool versions, status, errors, source intervals
-            processed/working.wav optional normalized copy
             analysis/             probe, loudness, quiet regions, boundary plan
             parts/part_001.wav    stable ordered names within each run
             temporary/            incomplete derived output
@@ -94,8 +101,9 @@ runs in the existing request worker thread with a 30-second timeout and restrict
 formats/protocols; no generic job system is introduced. `session.json` is atomically
 replaced with the result, and failures retain the accepted session and originals.
 POST and GET expose the probe result; the page shows a concise summary. Earlier
-sessions are unchanged. `probed` means technical metadata was read, not that full
-decoding or timeline verification has passed. Those checks remain future work.
+sessions are unchanged. `probed` means technical metadata was read. Full decoding,
+derived duration/start verification, and encoded peak checks run only when
+normalization is requested.
 Metadata can change; original bytes cannot. Store the original audio's SHA-256
 and byte count at acceptance for integrity checks.
 
@@ -108,10 +116,20 @@ and byte count at acceptance for integrity checks.
    protocols and supported formats so inputs cannot reference remote or unrelated
    local resources. Use configured executable paths, bounded subprocess execution,
    argument arrays, and `shell=False`.
-3. If requested, analyze loudness and create a separate conservative normalized
-   PCM WAV working copy with explicit loudness and true-peak limits. Do not trim,
-   change tempo, denoise, or apply an EQ/compression chain. Otherwise, use the
-   original selected stream. Verify time alignment and duration before proceeding.
+3. If requested, measure loudness/true peak using loudnorm to discarded output.
+   Policy v2 preserves originals at -30 LUFS or louder, below the measurement gate,
+   or without at least 0.5 dB of safe boost. Skips return original bytes without
+   re-encoding and record `not_needed`. Never attenuate to force a LUFS/peak target.
+   Only inputs below -30 LUFS may receive one positive constant gain toward
+   -26 LUFS, capped at 3 dB and available headroom under -3 dBTP.
+   Verify the encoded copy with a second measurement and re-probe. AAC M4A uses
+   128 kb/s mono or 192 kb/s stereo, supported source rate, and unchanged channels.
+   This compact delivery copy replaces the earlier PCM working-copy proposal for
+   Step 2.2; downstream segmentation precision/format remains a future decision.
+   Do not trim, change tempo, denoise, or apply an EQ/compression chain. Recheck
+   original SHA-256; reject unexpected duration/start shifts with a fixed codec
+   tolerance. Original silence intervals stay on the master timeline. Skipped
+   audio has exactly identical bytes, duration, metadata, and silence intervals.
 4. Run FFmpeg quiet detection on that source. Record quiet intervals as metadata;
    the analysis must not rewrite audio or remove any interval.
 5. Plan nominal contiguous intervals on the original timeline. Proposed defaults:
@@ -157,8 +175,9 @@ is required. Upload parsing now uses python-multipart; HTTPX2 is test-only.
 
 - This is a single-user local workflow with sequential processing.
 - Loopback access is the initial runtime default; remote access is deferred.
-- PCM WAV is the proposed v1 derived format for predictable timing; its disk cost
-  must be considered when setting limits. Originals retain their uploaded formats.
+- Step 2.2 uses AAC M4A for a compact processed upload copy. Proposed segmentation
+  exports remain PCM WAV until that later phase decides its delivery format.
+  Originals retain their uploaded formats and bytes.
 - The exact audio/photo allowlists, upload limits, loudness targets, quiet settings,
   and timing tolerance will be explicit and validated during implementation.
 - Existing setup plans describe broader phases; this architecture and the current

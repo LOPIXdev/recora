@@ -19,6 +19,28 @@ ENTRIES = (
 )
 
 
+def probe_local_media(settings: Settings, path: Path) -> dict:
+    """Probe an already validated Recora path, including derived audio."""
+    if not path.resolve().is_relative_to(settings.data_root.resolve()):
+        raise ValueError("Audio probe path must remain in Recora storage.")
+    executable = shutil.which(settings.ffprobe_path)
+    if not executable:
+        raise ValueError("ffprobe was not found. Check its installation or configured path.")
+    if os.name == "nt" and Path(executable).suffix.lower() != ".exe":
+        raise ValueError("ffprobe must be a native .exe executable.")
+    completed = subprocess.run(
+        [executable, "-v", "error", "-protocol_whitelist", "file",
+         "-format_whitelist", "mov,mp3,wav,aac", "-enable_drefs", "0",
+         "-use_absolute_path", "0", "-show_entries", ENTRIES, "-of", "json", "-i", str(path)],
+        shell=False, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=PROBE_TIMEOUT_SECONDS,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+    )
+    if completed.returncode != 0:
+        raise ValueError("ffprobe could not read the audio file.")
+    return parse_probe(completed.stdout)
+
+
 def number(value, *, integer=False, minimum=0):
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         return None

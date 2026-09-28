@@ -13,6 +13,10 @@
   const error = document.getElementById("upload-error");
   const success = document.getElementById("upload-success");
   let uploading = false;
+  let lastLecture = null;
+  const normalizeButton = document.getElementById("normalize-button");
+  const processingMessage = document.getElementById("success-processing");
+  const processedDownload = document.getElementById("processed-download");
 
   function localToday() {
     const today = new Date();
@@ -75,6 +79,9 @@
       summary = `${probe.error || "Audio check failed."} Originals saved.`;
     }
     document.getElementById("success-probe").textContent = summary;
+    lastLecture = session.lecture_id;
+    showProcessing(session);
+    normalizeButton.disabled = !(probe && probe.success);
     document.getElementById("lecture-status").href = `/api/lectures/${encodeURIComponent(session.lecture_id)}`;
     success.hidden = false;
     form.reset();
@@ -86,6 +93,53 @@
   audio.addEventListener("change", selections);
   photos.addEventListener("change", selections);
   course.addEventListener("input", () => course.setCustomValidity(""));
+
+  function showProcessing(session) {
+    const processing = session.audio_processing;
+    processedDownload.hidden = true;
+    if (!processing) {
+      processingMessage.textContent = "Not requested";
+    } else if (processing.success && processing.status === "not_needed") {
+      processingMessage.textContent = "Normalization skipped · Original unchanged · No gain or re-encoding";
+      if (processing.warnings && processing.warnings.length) processingMessage.textContent += " · Check status for warnings";
+      processedDownload.href = `/api/lectures/${encodeURIComponent(session.lecture_id)}/processed-audio`;
+      processedDownload.textContent = "Download original audio →";
+      processedDownload.hidden = false;
+    } else if (processing.success) {
+      const before = Number(processing.input_duration_seconds).toFixed(2);
+      const after = Number(processing.output_duration_seconds).toFixed(2);
+      const gain = Number(processing.parameters.gain_filter.gain_db).toFixed(2);
+      processingMessage.textContent = `Processed successfully · Low-level boost +${gain} dB · ${before}s → ${after}s`;
+      if (processing.warnings && processing.warnings.length) processingMessage.textContent += " · Check status for warnings";
+      processedDownload.href = `/api/lectures/${encodeURIComponent(session.lecture_id)}/processed-audio`;
+      processedDownload.hidden = false;
+      processedDownload.textContent = "Download processed audio →";
+    } else {
+      processingMessage.textContent = processing.error || "Processing is in progress.";
+      if (processing.duration_integrity && !processing.duration_integrity.passed) {
+        processingMessage.textContent += " Timing mismatch: output was not accepted.";
+      }
+    }
+  }
+
+  normalizeButton.addEventListener("click", async () => {
+    if (uploading || !lastLecture) return;
+    const lectureId = lastLecture;
+    normalizeButton.disabled = true;
+    setBusy(true);
+    processingMessage.textContent = "Measuring and processing audio… This may take several minutes.";
+    try {
+      const response = await fetch(`/api/lectures/${encodeURIComponent(lectureId)}/normalize`, { method: "POST" });
+      const session = await response.json();
+      if (!response.ok) throw new Error(typeof session.detail === "string" ? session.detail : "Processing request failed.");
+      showProcessing(session);
+    } catch (failure) {
+      processingMessage.textContent = `${failure.message || "Connection lost."} Check lecture status before retrying. Originals retained.`;
+    } finally {
+      setBusy(false);
+      normalizeButton.disabled = false;
+    }
+  });
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();

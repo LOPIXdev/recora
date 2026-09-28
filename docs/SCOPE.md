@@ -62,11 +62,16 @@
 
 Implemented: the local FastAPI server, environment diagnostics, secure lecture
 uploads, session metadata retrieval, a small mobile-first upload page, and the
-Step 2.1 read-only ffprobe layer.
+Step 2.1 read-only ffprobe layer, and Step 2.2 opt-in conservative normalization.
 Upload-time checks cover filenames,
 extensions, MIME headers, and size/count limits. Accepted audio is probed with
 a timeout; success/failure and optional media properties are stored separately
-from upload facts. Failed probes retain accepted originals. Audio transforms,
-photo/EXIF processing, ZIP
-exports, and processing controls remain deferred. The UI's action currently
-creates a session and displays a concise audio check.
+from upload facts. Failed probes retain accepted originals. Normalization measures
+EBU R128 loudness. Policy v2 skips usable inputs without re-encoding or attenuation;
+only inputs below -30 LUFS with safe headroom receive a positive boost capped at
+3 dB. A skipped download is the byte-identical original. Amplified AAC M4A copies
+belong in new processed run directories. Hash, duration/start-time, format, and encoded peak
+checks gate success. There is no silence removal, time stretching, EQ, denoise,
+or compressor chain. Uploads do not normalize automatically. The UI offers an
+optional normalization action and verified download. Segmentation, photo/EXIF
+processing, ZIP exports, and the broader pipeline remain deferred.
