@@ -1,4 +1,4 @@
-"""Local upload, probe, and opt-in normalization endpoints."""
+"""Local upload, probe, normalization, and segmentation planning endpoints."""
 
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -10,7 +10,8 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import Settings, load_settings
 from app.diagnostics import data_status, system_status
-from app.storage import LECTURE_ID, UploadError, read_session, safe_path, save_processing
+from app.storage import LECTURE_ID, UploadError, read_session, safe_path, save_processing, save_segmentation
+from app.audio import analyze_segmentation
 from app.normalization import normalize_audio, file_hash
 from app.uploads import receive_lecture
 
@@ -35,9 +36,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     session = read_session(application.state.settings, directory.name)
                     processing = session.get("audio_processing")
                     if isinstance(processing, dict) and processing.get("status") == "running":
-                        save_processing(application.state.settings, session, {
+                        session = save_processing(application.state.settings, session, {
                             **processing, "status": "interrupted", "success": False,
                             "error": "Audio processing was interrupted by server restart. Original retained.",
+                        })
+                    analysis = session.get("audio_segmentation")
+                    if isinstance(analysis, dict) and analysis.get("status") == "running":
+                        save_segmentation(application.state.settings, session, {
+                            **analysis, "status": "interrupted", "success": False,
+                            "error": "Quiet analysis was interrupted by server restart. Audio retained.",
                         })
                 except (UploadError, OSError):
                     pass
@@ -127,6 +134,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not path.is_file():
             raise UploadError(404, "Processed audio is unavailable.")
         return FileResponse(path, media_type="audio/mp4", filename="normalized.m4a")
+
+    @application.post("/api/lectures/{lecture_id}/plan-segments")
+    def plan_segments(lecture_id: str):
+        lock = application.state.processing_lock
+        if not lock.acquire(blocking=False):
+            raise UploadError(409, "Another audio processing request is active. Try again when it finishes.")
+        try:
+            current_settings = application.state.settings
+            session = read_session(current_settings, lecture_id)
+            session = save_segmentation(current_settings, session, {
+                "status": "running", "success": False, "error": None})
+            return save_segmentation(current_settings, session, analyze_segmentation(current_settings, session))
+        except OSError as exc:
+            raise UploadError(503, "Segmentation metadata could not be saved. Audio retained; check local storage.") from exc
+        finally:
+            lock.release()
 
     return application
 

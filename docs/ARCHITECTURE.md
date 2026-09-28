@@ -1,7 +1,8 @@
 # Recora v1 architecture
 
 Status: diagnostics, lecture uploads, the upload UI, Step 2.1 audio probing, and
-Step 2.2 opt-in normalization are implemented. Segmentation remains deferred.
+Step 2.2 opt-in normalization and Step 2.3 quiet detection/boundary planning are
+implemented. Actual splitting and overlap exports remain deferred.
 [SCOPE.md](SCOPE.md) defines the v1 responsibilities and invariants.
 
 ## Runtime and module boundaries
@@ -19,23 +20,23 @@ Keep these modules small and concrete:
 | `app/config.py` | Explicit settings, validation, resolved local paths |
 | `app/storage.py` | Safe names, lecture/run directories, atomic JSON metadata writes |
 | `app/pipeline.py` | Ordered workflow, progress, failure handling, one active processing run |
-| `app/audio.py` | Safe ffprobe/FFmpeg invocations, probe, optional normalization, quiet detection, export |
+| `app/audio.py` | Implemented: read-only probe, quiet detection, source validation, generated analysis metadata |
 | `app/normalization.py` | Implemented: EBU measurements, bounded gain, AAC output, integrity checks |
-| `app/segmentation.py` | Pure boundary planning and source intervals; no filesystem or subprocess work |
+| `app/segmentation.py` | Implemented: pure nominal boundary planning; no filesystem or subprocess work |
 
 The UI uploads files, displays progress/errors, and lists verified part downloads.
 Routes resolve server-generated lecture/run/part IDs; they never accept arbitrary
 filesystem paths. Normalization uses FastAPI's existing threadpool with one active
-request guarded by an in-process lock. Status remains responsive and busy returns
+request guarded by an in-process lock shared with quiet analysis. Status remains responsive and busy returns
 409. POST waits for completion; there is no durable queue or generic job framework.
-Persist status in JSON. On restart, mark running normalization as interrupted;
+Persist status in JSON. On restart, mark running normalization/quiet analysis as interrupted;
 do not silently resume or claim completion. Use one Uvicorn worker.
 
 ## Proposed directory structure
 
 The tree below describes v1's intended structure. Diagnostics, upload/session
 storage, read-only `app/audio.py` probing, opt-in `app/normalization.py`, and the
-static upload UI exist. Segmentation and its generated outputs are future work.
+static upload UI exist. Quiet analysis/plans now exist; part exports are future work.
 FastAPI serves the page at `/` and packaged assets at `/static`;
 the data root is never mounted. Metadata is rendered with textContent, and only
 validated lecture IDs become status links.
@@ -83,6 +84,8 @@ Recora/
             *.stderr.txt          private bounded diagnostics
         generated/
           <run_id>/
+            segmentation.json     implemented: source, settings, quiet regions, nominal plan
+            quiet.stderr.txt      implemented: private bounded diagnostic tail
             manifest.json         settings, tool versions, status, errors, source intervals
             analysis/             probe, loudness, quiet regions, boundary plan
             parts/part_001.wav    stable ordered names within each run
@@ -130,19 +133,30 @@ and byte count at acceptance for integrity checks.
    original SHA-256; reject unexpected duration/start shifts with a fixed codec
    tolerance. Original silence intervals stay on the master timeline. Skipped
    audio has exactly identical bytes, duration, metadata, and silence intervals.
-4. Run FFmpeg quiet detection on that source. Record quiet intervals as metadata;
-   the analysis must not rewrite audio or remove any interval.
-5. Plan nominal contiguous intervals on the original timeline. Proposed defaults:
-   target 1,500 seconds, quiet-boundary search from 1,200 to 1,500 seconds after the
-   preceding nominal boundary. Rank valid quiet-region midpoints by distance to
-   target, using a stable tie-break. If none qualifies, cut at the target and record
-   the fallback. Keep a lecture at or below target as one part; a final remainder
-   may be shorter. The first boundary is zero and the last is full duration.
-6. Add overlap to exports, without moving nominal boundaries. For nominal interval
+4. On explicit `POST /api/lectures/{lecture_id}/plan-segments`, use the successful
+   Step 2.2 source: derived AAC or original for `not_needed`. Verify its hash and
+   duration against processing metadata. Run FFmpeg silencedetect with configurable
+   -40 dBFS / 1-second defaults, channels combined, output discarded. Rebase only
+   analysis PTS by its initial timestamp. Parse every event from spooled stderr;
+   bounded private diagnostic tails cannot replace the complete event stream.
+   Require successful decoding and recheck both source and original hashes.
+5. Plan nominal contiguous intervals on the original timeline. Defaults: target
+   1,500 seconds, search 1,200–1,620 seconds after the preceding chosen boundary.
+   Rank quiet midpoints by distance to ideal target, then longer quiet interval,
+   then earlier timestamp. For a long region with midpoint outside the window,
+   consider its window intersection midpoint if at least the minimum quiet duration
+   fits. With no candidate, plan the exact target and record `fallback_target`.
+   Keep a lecture at or below target as one planned segment; a final remainder
+   may be shorter. Endpoints are exactly zero and full processed duration. Store
+   source/settings/quiet regions/plan in new `generated/<run_id>/segmentation.json`
+   and `session.json.audio_segmentation`. Keep normalization status/downloads
+   independent. The UI previews intervals/reasons and reloads via `/?lecture=<id>`;
+   plans from earlier processing runs are labeled. No audio splitting happens here.
+6. Deferred: add overlap to exports, without moving nominal boundaries. For nominal interval
    `[b_i, b_next]`, export `[b_i, min(duration, b_next + 5)]`; the final part ends at
    duration. The following part starts at `b_next`, repeating up to five seconds.
    Thus nominal parts stay around the target and exports may be five seconds longer.
-7. Export PCM WAV parts by decoding and cutting at planned timestamps; avoid
+7. Deferred: export PCM WAV parts by decoding and cutting at planned timestamps; avoid
    packet-aligned stream-copy cuts that can drift from requested boundaries. Probe
    each output, record actual duration, and finalize its temporary file only after
    verification. Mark the run complete only after all parts pass coverage and

@@ -220,3 +220,15 @@ def save_processing(settings: Settings, session: dict, processing: dict) -> dict
         stream.write("\n")
     pending.replace(final)
     return updated
+
+
+def save_segmentation(settings: Settings, session: dict, analysis: dict) -> dict:
+    # Keep probe, normalization decisions, and their downloads independent.
+    updated = {**session, "audio_segmentation": analysis}
+    pending = safe_path(settings.data_root, "lectures", session["lecture_id"], "segmentation.pending.json")
+    final = safe_path(settings.data_root, "lectures", session["lecture_id"], "session.json")
+    with pending.open("x", encoding="utf-8") as stream:
+        json.dump(updated, stream, ensure_ascii=False, indent=2, allow_nan=False)
+        stream.write("\n")
+    pending.replace(final)
+    return updated

@@ -62,7 +62,8 @@
 
 Implemented: the local FastAPI server, environment diagnostics, secure lecture
 uploads, session metadata retrieval, a small mobile-first upload page, and the
-Step 2.1 read-only ffprobe layer, and Step 2.2 opt-in conservative normalization.
+Step 2.1 read-only ffprobe layer, Step 2.2 opt-in conservative normalization, and
+Step 2.3 quiet detection and segmentation planning.
 Upload-time checks cover filenames,
 extensions, MIME headers, and size/count limits. Accepted audio is probed with
 a timeout; success/failure and optional media properties are stored separately
@@ -73,5 +74,10 @@ only inputs below -30 LUFS with safe headroom receive a positive boost capped at
 belong in new processed run directories. Hash, duration/start-time, format, and encoded peak
 checks gate success. There is no silence removal, time stretching, EQ, denoise,
 or compressor chain. Uploads do not normalize automatically. The UI offers an
-optional normalization action and verified download. Segmentation, photo/EXIF
-processing, ZIP exports, and the broader pipeline remain deferred.
+optional normalization action and verified download. A separate planning action
+analyzes that verified source, preserves all quiet time, saves generated JSON, and
+previews contiguous segments and boundary reasons. Default target/window is
+25 minutes / 20–27 minutes, with configurable -40 dBFS / 1-second quiet detection
+and deterministic exact-target fallback. Short files remain one planned segment.
+Actual splitting/overlap exports, photo/EXIF processing, ZIP exports, and the
+broader pipeline remain deferred.

@@ -20,6 +20,9 @@ class WebTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("text/html", response.headers["content-type"])
         self.assertIn("PROCESS LECTURE", response.text)
+        self.assertIn('id="plan-button"', response.text)
+        self.assertIn('id="segmentation-preview"', response.text)
+        self.assertIn("No audio parts have been created", response.text)
         for path, mime in (("/static/styles.css", "text/css"), ("/static/app.js", "javascript")):
             asset = self.client.get(path)
             self.assertEqual(asset.status_code, 200)

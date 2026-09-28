@@ -73,6 +73,17 @@
       <button id="normalize-button" type="button">Normalize audio</button>
       <p class="hint">Optional level adjustment. Originals and pauses stay preserved.</p>
       <a id="processed-download" class="status-link" hidden>Download processed audio →</a>
+      <button id="plan-button" type="button" disabled>Plan segments</button>
+      <p class="hint">After the level check, preview boundaries. All pauses stay in the recording.</p>
+      <p id="success-segmentation" role="status" aria-live="polite">Not requested</p>
+      <div id="segmentation-preview" hidden>
+        <h3>Planned segments</h3>
+        <ol id="segment-list"></ol>
+        <h3>Boundary choices</h3>
+        <ol id="boundary-list"></ol>
+        <p class="hint">Preview only. No audio parts have been created.</p>
+      </div>
+      <a id="preview-link" class="status-link">Reopen lecture preview →</a>
       <a id="lecture-status" class="status-link">View lecture status <span aria-hidden="true">→</span></a>
     </section>
     <footer>Local files. Original timeline.</footer>

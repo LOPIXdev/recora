@@ -5,5 +5,10 @@
   "max_audio_bytes": 1073741824,
   "max_image_bytes": 20971520,
   "max_images": 20,
-  "max_upload_bytes": 2147483648
+  "max_upload_bytes": 2147483648,
+  "quiet_threshold_db": -40,
+  "minimum_quiet_seconds": 1,
+  "target_segment_seconds": 1500,
+  "segment_window_min_seconds": 1200,
+  "segment_window_max_seconds": 1620
 }

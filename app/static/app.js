@@ -17,6 +17,9 @@
   const normalizeButton = document.getElementById("normalize-button");
   const processingMessage = document.getElementById("success-processing");
   const processedDownload = document.getElementById("processed-download");
+  const planButton = document.getElementById("plan-button");
+  const segmentationMessage = document.getElementById("success-segmentation");
+  let canPlan = false;
 
   function localToday() {
     const today = new Date();
@@ -48,6 +51,7 @@
     uploading = value;
     fields.disabled = value;
     form.setAttribute("aria-busy", String(value));
+    planButton.disabled = value || !canPlan;
   }
 
   function showSuccess(session) {
@@ -81,8 +85,10 @@
     document.getElementById("success-probe").textContent = summary;
     lastLecture = session.lecture_id;
     showProcessing(session);
+    showSegmentation(session);
     normalizeButton.disabled = !(probe && probe.success);
     document.getElementById("lecture-status").href = `/api/lectures/${encodeURIComponent(session.lecture_id)}`;
+    document.getElementById("preview-link").href = `/?lecture=${encodeURIComponent(session.lecture_id)}`;
     success.hidden = false;
     form.reset();
     date.value = localToday();
@@ -96,6 +102,8 @@
 
   function showProcessing(session) {
     const processing = session.audio_processing;
+    canPlan = Boolean(processing && processing.success);
+    planButton.disabled = uploading || !canPlan;
     processedDownload.hidden = true;
     if (!processing) {
       processingMessage.textContent = "Not requested";
@@ -122,6 +130,71 @@
     }
   }
 
+  function timelineTime(seconds) {
+    const milliseconds = Math.round(seconds * 1000);
+    const hours = Math.floor(milliseconds / 3600000);
+    const minutes = Math.floor(milliseconds / 60000) % 60;
+    const remainder = (milliseconds % 60000) / 1000;
+    return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${remainder.toFixed(3).padStart(6, "0")}`;
+  }
+
+  function showSegmentation(session) {
+    const analysis = session.audio_segmentation;
+    const preview = document.getElementById("segmentation-preview");
+    const segments = document.getElementById("segment-list");
+    const boundaries = document.getElementById("boundary-list");
+    preview.hidden = true;
+    segments.replaceChildren();
+    boundaries.replaceChildren();
+    if (!analysis) {
+      segmentationMessage.textContent = "Not requested";
+      return;
+    }
+    if (!analysis.success || !analysis.plan) {
+      segmentationMessage.textContent = analysis.error || "Quiet analysis is in progress.";
+      return;
+    }
+    const plan = analysis.plan;
+    const currentRun = session.audio_processing && session.audio_processing.run_id;
+    const stale = !canPlan || analysis.source.processing_run_id !== currentRun;
+    segmentationMessage.textContent = `${plan.segments.length} planned segments · ${analysis.quiet_regions.length} quiet regions · ${timelineTime(plan.timeline_end_seconds)} total${stale ? " · Earlier audio processing run; plan again for current audio" : ""}`;
+    for (const segment of plan.segments) {
+      const item = document.createElement("li");
+      item.textContent = `${timelineTime(segment.global_start_seconds)} → ${timelineTime(segment.global_end_seconds)} (${timelineTime(segment.duration_seconds)})`;
+      segments.append(item);
+    }
+    for (const boundary of plan.boundaries) {
+      const item = document.createElement("li");
+      const quiet = boundary.quiet_interval;
+      item.textContent = `${timelineTime(boundary.global_timestamp_seconds)} · ${quiet ? `Quiet region ${timelineTime(quiet.start_seconds)}–${timelineTime(quiet.end_seconds)}` : "Target fallback: no suitable quiet region in the search window"} · ${boundary.distance_from_ideal_seconds.toFixed(3)}s from target`;
+      boundaries.append(item);
+    }
+    if (!plan.boundaries.length) {
+      const item = document.createElement("li");
+      item.textContent = "No internal boundaries needed; the recording is at or below target duration.";
+      boundaries.append(item);
+    }
+    preview.hidden = false;
+  }
+
+  planButton.addEventListener("click", async () => {
+    if (uploading || !lastLecture || !canPlan) return;
+    normalizeButton.disabled = true;
+    setBusy(true);
+    segmentationMessage.textContent = "Analyzing quiet regions… This may take several minutes.";
+    try {
+      const response = await fetch(`/api/lectures/${encodeURIComponent(lastLecture)}/plan-segments`, { method: "POST" });
+      const session = await response.json();
+      if (!response.ok) throw new Error(typeof session.detail === "string" ? session.detail : "Planning request failed.");
+      showSegmentation(session);
+    } catch (failure) {
+      segmentationMessage.textContent = `${failure.message || "Connection lost."} Check lecture status before retrying. Audio retained.`;
+    } finally {
+      setBusy(false);
+      normalizeButton.disabled = false;
+    }
+  });
+
   normalizeButton.addEventListener("click", async () => {
     if (uploading || !lastLecture) return;
     const lectureId = lastLecture;
@@ -133,6 +206,7 @@
       const session = await response.json();
       if (!response.ok) throw new Error(typeof session.detail === "string" ? session.detail : "Processing request failed.");
       showProcessing(session);
+      showSegmentation(session);
     } catch (failure) {
       processingMessage.textContent = `${failure.message || "Connection lost."} Check lecture status before retrying. Originals retained.`;
     } finally {
@@ -210,4 +284,16 @@
   date.value = localToday();
   selections();
   fields.disabled = false;
+  const lectureId = new URLSearchParams(window.location.search).get("lecture");
+  if (lectureId && /^[0-9a-f]{32}$/.test(lectureId)) {
+    setBusy(true);
+    fetch(`/api/lectures/${encodeURIComponent(lectureId)}`)
+      .then(async (response) => {
+        const session = await response.json();
+        if (!response.ok) throw new Error("Lecture status could not be loaded.");
+        showSuccess(session);
+      })
+      .catch((failure) => showError(failure.message || "Lecture status could not be loaded."))
+      .finally(() => setBusy(false));
+  }
 })();

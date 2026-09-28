@@ -13,8 +13,9 @@ authentication, or cloud deployment. Photos are stored only; processing is defer
 
 The current implementation provides a small mobile-first lecture upload page,
 health/environment diagnostics, secure session uploads, read-only audio probing,
-opt-in conservative normalization, and metadata retrieval/downloads.
-Segmentation, photo processing, and ZIP exports remain deferred.
+opt-in conservative normalization, quiet-region detection, segmentation planning,
+and metadata retrieval/downloads. Audio splitting, photo processing, and ZIP
+exports remain deferred.
 
 ## Run on Windows
 
@@ -320,7 +321,72 @@ M4A avoids the size of full-length PCM WAV (about 58 MB/hour mono or 86 MB/hour
 stereo at these bitrates, plus small muxing overhead). It is a common AAC container
 and is listed by [OpenAI's audio input API](https://platform.openai.com/docs/api-reference/audio/createTranscription).
 Compatibility and size limits of the particular ChatGPT upload flow still apply;
-Recora adds no API integration. Segmentation is not implemented here.
+Recora adds no API integration. Actual segment export remains deferred.
+
+## Step 2.3: quiet detection and boundary preview
+
+After upload, run **Normalize audio** to check levels (usable audio remains
+byte-identical). Then choose **Plan segments**. This separately requested analysis
+uses the latest verified Step 2.2 output: `normalized.m4a` for a safe boost or the
+original when normalization was `not_needed`. Missing/failed processing must be
+resolved first. No normalization rerun occurs during planning.
+
+`POST /api/lectures/{lecture_id}/plan-segments` runs analysis in the existing
+threadpool under the same processing lock. Busy requests return 409; lecture GET
+status remains responsive. `audio_segmentation` stores running/success/failed or
+interrupted status independently of `audio_processing`, so its download and level
+decision remain available. Restart marks unfinished analysis interrupted.
+
+Defaults, all configurable in `config.local.json` and `config.example.json`:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `quiet_threshold_db` | -40 | dBFS noise threshold, validated -90 to -10 |
+| `minimum_quiet_seconds` | 1 | Minimum pause duration, validated 0.1 to 60 seconds |
+| `target_segment_seconds` | 1500 | Desired nominal duration (25 minutes) |
+| `segment_window_min_seconds` | 1200 | Window begins 20 minutes after previous boundary |
+| `segment_window_max_seconds` | 1620 | Window ends 27 minutes after previous boundary |
+
+Window settings satisfy `1 <= minimum <= target <= maximum <= 86400` seconds.
+Thresholds are conservative starting values for classroom audio; steady background
+noise can produce fewer candidates. This is an amplitude heuristic, not speech
+recognition or a guarantee that a sentence has ended.
+
+FFmpeg [silencedetect](https://ffmpeg.org/ffmpeg-filters.html#silencedetect) scans
+the selected audio stream, with channels combined and decoded output discarded.
+An analysis-only `asetpts=PTS-STARTPTS` expresses events relative to the first
+sample, even for a nonzero container start. Audio bytes and timestamp spacing are
+unchanged. Parse the complete log, not only its tail; keep at most 4,096 diagnostic
+characters private. Full decoding must succeed before accepting any plan. Hash
+checks before/after analysis guard the original and selected source.
+
+For each internal boundary, rank quiet-region midpoints in the configured window
+by absolute distance to the ideal (`previous boundary + target`), then longer
+quiet interval, then earlier timestamp. If a long quiet region's midpoint lies
+outside the window, consider the midpoint of its window intersection, provided
+that intersection meets the minimum quiet duration. Pauses shorter than the
+configured minimum do not qualify. When no candidate qualifies, choose the exact
+ideal timestamp and record `fallback_target`; never disguise that as quiet.
+
+Files at or below target duration remain one planned segment. A final remainder
+may be short. The plan records internal boundary indices, global seconds, reason,
+quiet start/end, ideal timestamp, and absolute distance. Separate timeline endpoints
+and contiguous segment intervals cover exactly `[0, full processed duration]`;
+there are no gaps, silence removal, overlaps, or exported parts in this step.
+Distance and interval duration make selection transparent without a confidence
+score that could suggest semantic understanding.
+
+Each analysis gets `generated/<run_id>/segmentation.json`, containing source hash,
+processing run/stream, detection settings, all quiet regions, and the plan. Earlier
+runs remain intact. `GET /api/lectures/{lecture_id}` exposes the same result. The
+lecture card previews segment ranges and boundary reasons. **Reopen lecture
+preview** opens `/?lecture=<lecture_id>` and loads persisted status after refresh.
+If normalization is rerun, an older plan is labeled as belonging to an earlier
+processing run; choose **Plan segments** again for the current source.
+
+Manual check: analyze a real long classroom recording, then listen around each
+proposed boundary in the original/processed recording. Tune explicit settings only
+when needed. Automated fixture checks do not replace this listening check.
 
 ## Tests
 
@@ -336,6 +402,12 @@ timeouts, original integrity, reruns, status/downloads, and restart handling. Re
 FFmpeg tests generate quiet/loud/silent/stereo fixtures, decode the output, and check
 that pauses remain in place. Set `RECORA_TEST_FFMPEG` and `RECORA_TEST_FFPROBE` to
 portable executable paths, or put both tools on PATH, to run those tests.
+Segmentation tests cover candidate ranking/ties, exact-target fallback, window
+edges and long quiet intervals, a 61-minute nominal timeline, short files, full
+coverage, configuration, complete-log parsing, integrity failures, reruns, shared
+locking, and restart recovery. Real FFmpeg tests generate near-target, absent,
+multiple-candidate, very-short, and below-target audio; compare repeated plans;
+and verify boosted-source selection and stereo with one active channel.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
