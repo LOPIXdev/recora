@@ -1,0 +1,64 @@
+# Recora v1 scope
+
+## Responsibilities
+
+- Accept exactly one raw lecture audio file per lecture through a browser.
+- Accept optional lecture photos and preserve them; photo processing is deferred.
+- Preserve the original audio bytes without modification or automatic deletion.
+- Inspect audio duration, streams, codec, and other technical properties using
+  ffprobe/FFmpeg.
+- Optionally produce a conservatively normalized working copy in separate storage.
+- Detect quiet regions solely to choose segmentation boundaries.
+- Split audio into approximately 20–25 minute parts, preferring natural quiet
+  boundaries near the configured target. Short lectures and final remainders may
+  be shorter; use a documented fallback when no suitable quiet region exists.
+- Preserve the complete master timeline, including silence, and add approximately
+  five seconds of overlap between adjacent exports when the recording permits it.
+- Export to a deterministic local folder layout with metadata mapping each part
+  to the original recording.
+- Provide a small mobile-first web UI using FastAPI and plain HTML/CSS/JavaScript,
+  served by Uvicorn on Windows.
+
+## Explicitly out of scope
+
+- Transcription engines, transcripts, AI analysis, and any AI model calls.
+- ChatGPT/OpenAI API, Notion API, or other external service integrations.
+- Photo processing, OCR, EXIF analysis, or photo-to-audio matching.
+- Databases, Docker, authentication, accounts, and multi-user operation.
+- Cloud deployment, Cloudflare configuration, and remote access setup.
+- React, Vue, Angular, Next.js, or another SPA framework.
+- Silence removal, time compression, automatic original-file deletion, and
+  aggressive denoise, EQ, or compression chains.
+- Distributed workers, durable job queues, and automatic background retry systems.
+
+## Invariants future code must never violate
+
+1. Original uploads are immutable after acceptance. Never overwrite, normalize,
+   rename in place, or delete them automatically, including on processing failure.
+2. Every derived file belongs in a separate processed/generated location. A rerun
+   must not overwrite originals or a previously completed export run.
+3. Preserve all original audio time and content. Quiet detection is analysis only;
+   it must never remove silence or concatenate separated regions of the master.
+4. Use the original recording's media-relative timeline for all metadata. A
+   working copy must preserve time alignment; each exported part must record its
+   source interval, actual duration, and overlap. Reject timeline-changing output.
+5. Parts must cover the recording from time zero through its end without gaps.
+   Overlap intentionally repeats audio and must never subtract coverage.
+6. Invoke tools with subprocess argument arrays and `shell=False`. Never turn
+   uploaded filenames or other user input into shell commands, executable paths,
+   FFmpeg options, filter expressions, or input URLs.
+7. Server-generated identifiers determine storage paths. Sanitize filenames and
+   reject suspicious paths, traversal, absolute/UNC/drive paths, Windows reserved
+   names, alternate data streams, and paths escaping the configured data root.
+8. Validate uploads with explicit type and size limits and actual media probing;
+   an extension or browser MIME type alone is insufficient. Do not allow uploaded
+   playlists or containers to cause tools to fetch external resources.
+9. Partial or failed exports must never be presented as completed. Record errors
+   and preserve originals; success requires verifying generated outputs.
+10. Store user media and workflow metadata only on the local filesystem. Do not
+    add network services, model calls, or out-of-scope integrations to this v1.
+
+## Current step
+
+Architecture and scope documentation only. Runtime code, dependency installation,
+uploads, audio processing, and the UI require a later implementation phase.
