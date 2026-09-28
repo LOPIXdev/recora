@@ -1,7 +1,7 @@
 # Recora v1 architecture
 
-Status: v1 architecture; diagnostics, lecture uploads, and the upload UI are implemented.
-Audio processing remains deferred.
+Status: diagnostics, lecture uploads, the upload UI, and Step 2.1 audio probing
+are implemented. Audio transforms remain deferred.
 [SCOPE.md](SCOPE.md) defines the v1 responsibilities and invariants.
 
 ## Runtime and module boundaries
@@ -32,7 +32,8 @@ interrupted; do not silently resume them or claim completion.
 ## Proposed directory structure
 
 The tree below describes v1's intended structure. Diagnostics, upload/session
-storage, and the static upload UI exist; processing modules and generated outputs
+storage, read-only `app/audio.py` probing, and the static upload UI exist;
+normalization, segmentation, processing coordination, and generated outputs
 are future work. FastAPI serves the page at `/` and packaged assets at `/static`;
 the data root is never mounted. Metadata is rendered with textContent, and only
 validated lecture IDs become status links.
@@ -67,7 +68,8 @@ Recora/
     temp/
     lectures/
       <lecture_id>/
-        session.json              stored names, byte counts, hashes, status; probing deferred
+        session.json              upload facts, hashes, status, separate audio_probe result
+        probe.stderr.txt          optional private bounded tool diagnostics
         original/
           audio/<safe_name.ext>
           images/<safe_name.ext>  collision suffixes preserve each original
@@ -87,7 +89,13 @@ written once after upload validation and retained even if later processing fails
 Uploads use exclusive new lecture directories. File writes are bounded while
 streaming, and session.json is published last. Failed incomplete jobs are cleaned
 only within their owned directory; accepted sessions are preserved. Uploads
-currently validate extensions/MIME headers; actual media probing is deferred.
+validate extensions/MIME headers before acceptance. After publication, ffprobe
+runs in the existing request worker thread with a 30-second timeout and restricted
+formats/protocols; no generic job system is introduced. `session.json` is atomically
+replaced with the result, and failures retain the accepted session and originals.
+POST and GET expose the probe result; the page shows a concise summary. Earlier
+sessions are unchanged. `probed` means technical metadata was read, not that full
+decoding or timeline verification has passed. Those checks remain future work.
 Metadata can change; original bytes cannot. Store the original audio's SHA-256
 and byte count at acceptance for integrity checks.
 

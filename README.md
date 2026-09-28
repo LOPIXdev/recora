@@ -12,7 +12,8 @@ local filesystem storage. Recora v1 has no transcription, AI calls, database,
 authentication, or cloud deployment. Photos are stored only; processing is deferred.
 
 The current implementation provides a small mobile-first lecture upload page,
-health/environment diagnostics, secure session uploads, and metadata retrieval.
+health/environment diagnostics, secure session uploads, read-only audio probing,
+and metadata retrieval.
 Audio processing, photo processing, and ZIP exports are not implemented yet.
 
 ## Run on Windows
@@ -102,8 +103,9 @@ that resolve outside that root are rejected. The data directory is not served.
 If a custom data root is inside the repository, add it to `.gitignore` before
 storing media there; `/data/` is already ignored.
 
-FFmpeg and ffprobe are optional for diagnostics/uploads and required for later
-audio processing. If missing, install a Windows FFmpeg distribution manually,
+ffprobe is required for successful audio checks; missing tools do not prevent
+upload acceptance. FFmpeg is required only for later audio processing.
+If missing, install a Windows FFmpeg distribution manually,
 then put its `bin` directory on PATH and restart the server, or set both executable
 paths in `config.local.json`. Recora never installs or modifies system FFmpeg.
 
@@ -174,9 +176,47 @@ runs in a worker thread rather than blocking request handling.
 
 Extensions and supplied MIME types must agree with the allowlists. Missing MIME
 headers and `application/octet-stream` are accepted for browser compatibility.
-These checks do not prove valid media: `media_validation` is `pending`, and
-`processing_status` is `uploaded`. No probing, decoding, EXIF reading, or
-re-encoding occurs. Later processing must probe media before using it.
+After acceptance, a read-only ffprobe check runs in the existing worker thread
+with a 30-second timeout. The POST waits for this check; other requests remain
+responsive. No audio transforms, EXIF reading, or re-encoding occur.
+
+### Audio probe (Step 2.1)
+
+`audio_probe` is saved atomically in `session.json` and returned by both upload
+and lecture status APIs. It contains `status`, `success`, `probed_at` (UTC),
+`original_filename` (the safe stored name), `error`, and `media_metadata`.
+The page shows duration, codec, sample rate, and channels, or a concise failure.
+
+`media_metadata` holds container format, duration in seconds and HH:MM:SS.xx,
+media-reported size, codec, sample rate, channels/layout, stream and container
+bitrates, stream count, selected audio stream index, start offsets/time base,
+and optional container/audio-stream creation-time tags. Missing fields are null.
+Creation-time tags are **untrusted** and never determine lecture time. Actual
+stored byte counts, SHA-256 hashes, MIME headers, and session creation time remain
+separate in `uploaded_files` and `created_at`.
+
+The first recognized audio stream supplies the audio properties. Positive finite
+stream duration is preferred, then duration ticks multiplied by time base, then
+container duration. Available estimates are compared with a tolerance of the
+larger of one second or 1%; disagreement is recorded as a warning. These are
+metadata sanity checks, not decoded duration verification. Missing durations and
+estimates without a cross-check also produce warnings. No timeline is shifted.
+
+Success sets `processing_status` to `probed` and `media_validation` to `probed`;
+this does not certify that every audio packet can be decoded. Failure sets these
+to `probe_failed` and `failed`, records a safe error, and still returns HTTP 201
+with the accepted session. Originals are always retained. Interrupted requests
+or failed metadata writes may leave the accepted session at `uploaded`/`pending`;
+there is no automatic retry or migration of earlier sessions in this step.
+
+The configured ffprobe must support JSON output, `show_entries`, the file protocol
+and MOV/MP3/WAV/AAC demuxers. Windows requires a native `.exe`; scripts are refused.
+Only those demuxers and the file protocol are allowed; MOV external track loading
+and absolute external paths are disabled. Raw stderr (up to 4,096 characters) is
+kept only in private `probe.stderr.txt` beside session metadata, never in API/UI
+responses. These options follow the [official ffprobe documentation](https://ffmpeg.org/ffprobe.html)
+and [MOV demuxer documentation](https://ffmpeg.org/ffmpeg-formats.html#mov_002fmp4_002f3gp).
+No generic job framework, normalization, or segmentation is introduced.
 
 Validation failures return 422, unsupported types 415, limit violations 413,
 malformed/interrupted bodies 400, ID collisions 409, and storage problems 503.
@@ -190,8 +230,9 @@ than followed; local storage problems may require manual inspection.
 
 Tests use the standard library's unittest runner and HTTPX2 for FastAPI's test
 client, following the current [Starlette guidance](https://starlette.dev/testclient/).
-They use temporary folders, generated byte fixtures, and mock audio tools; no
-external audio file or FFmpeg installation is required.
+They use temporary folders, a tiny generated PCM WAV, and mocked audio tools;
+no external audio file or FFmpeg installation is required. A real WAV/invalid-media
+integration check runs when ffprobe is on PATH, otherwise it is explicitly skipped.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt

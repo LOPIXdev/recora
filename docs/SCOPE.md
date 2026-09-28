@@ -61,9 +61,12 @@
 ## Current step
 
 Implemented: the local FastAPI server, environment diagnostics, secure lecture
-uploads, session metadata retrieval, and a small mobile-first upload page.
+uploads, session metadata retrieval, a small mobile-first upload page, and the
+Step 2.1 read-only ffprobe layer.
 Upload-time checks cover filenames,
-extensions, MIME headers, and size/count limits. Media probing is pending and
-must precede future processing. Audio processing, photo/EXIF processing, ZIP
+extensions, MIME headers, and size/count limits. Accepted audio is probed with
+a timeout; success/failure and optional media properties are stored separately
+from upload facts. Failed probes retain accepted originals. Audio transforms,
+photo/EXIF processing, ZIP
 exports, and processing controls remain deferred. The UI's action currently
-creates a session only.
+creates a session and displays a concise audio check.

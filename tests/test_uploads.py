@@ -64,15 +64,16 @@ class UploadTests(unittest.TestCase):
         return list((self.settings.data_root / "lectures").iterdir())
 
     def test_audio_only_preserves_bytes_and_records_session(self):
-        with patch("subprocess.run", side_effect=AssertionError("Uploads must not run media tools")):
+        with patch("app.audio.shutil.which", return_value=None):
             response = self.post()
         self.assertEqual(response.status_code, 201, response.text)
         session = response.json()
         self.assertRegex(session["lecture_id"], r"^[0-9a-f]{32}$")
         self.assertEqual(session["schema_version"], 1)
-        self.assertEqual(session["processing_status"], "uploaded")
-        self.assertEqual(session["media_validation"], "pending")
-        self.assertEqual(session["errors"], [])
+        self.assertEqual(session["processing_status"], "probe_failed")
+        self.assertEqual(session["media_validation"], "failed")
+        self.assertEqual(session["audio_probe"]["status"], "failed")
+        self.assertIn("ffprobe was not found", session["errors"][0])
         self.assertEqual(session["uploaded_image_filenames"], [])
         self.assertIn("+00:00", session["created_at"])
         job = self.settings.data_root / "lectures" / session["lecture_id"]
@@ -116,7 +117,7 @@ class UploadTests(unittest.TestCase):
         for name, mime in (("lecture.m4a", "audio/mp4"), ("lecture.mp3", "audio/mpeg"),
                            ("lecture.aac", "audio/aac"), ("lecture.wav", "application/octet-stream")):
             with self.subTest(name=name):
-                # Media probing is intentionally not part of upload acceptance.
+                # Probe failure does not revoke upload acceptance.
                 response = self.post([("audio", (name, AUDIO, mime))])
                 self.assertEqual(response.status_code, 201, response.text)
 

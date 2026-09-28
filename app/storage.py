@@ -189,3 +189,18 @@ def read_session(settings: Settings, lecture_id: str) -> dict:
     if not isinstance(session, dict) or session.get("lecture_id") != lecture_id:
         raise UploadError(503, "Session metadata is invalid.")
     return session
+
+
+def save_probe(settings: Settings, session: dict, probe: dict) -> dict:
+    """Replace metadata only after upload acceptance; originals are never opened."""
+    updated = {**session, "audio_probe": probe,
+               "media_validation": "probed" if probe["success"] else "failed",
+               "processing_status": "probed" if probe["success"] else "probe_failed",
+               "errors": [] if probe["success"] else [probe["error"]]}
+    pending = safe_path(settings.data_root, "lectures", session["lecture_id"], "probe.pending.json")
+    final = safe_path(settings.data_root, "lectures", session["lecture_id"], "session.json")
+    with pending.open("x", encoding="utf-8") as stream:
+        json.dump(updated, stream, ensure_ascii=False, indent=2, allow_nan=False)
+        stream.write("\n")
+    pending.replace(final)
+    return updated

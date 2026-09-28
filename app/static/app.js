@@ -63,6 +63,18 @@
       "success-images": String(session.uploaded_image_filenames.length),
     };
     for (const [id, value] of Object.entries(values)) document.getElementById(id).textContent = value;
+    const probe = session.audio_probe;
+    const media = probe && probe.media_metadata;
+    let summary = "Not yet checked";
+    if (probe && probe.success && media) {
+      summary = [media.duration_human || "Duration unavailable", media.audio_codec,
+        media.sample_rate ? `${media.sample_rate} Hz` : null,
+        media.channels ? `${media.channels} ch` : null].filter(Boolean).join(" · ");
+      if (media.warnings && media.warnings.length) summary += " · Check status for warnings";
+    } else if (probe && probe.status === "failed") {
+      summary = `${probe.error || "Audio check failed."} Originals saved.`;
+    }
+    document.getElementById("success-probe").textContent = summary;
     document.getElementById("lecture-status").href = `/api/lectures/${encodeURIComponent(session.lecture_id)}`;
     success.hidden = false;
     form.reset();
@@ -111,7 +123,7 @@
     });
     request.upload.addEventListener("load", () => {
       progressBar.value = 100;
-      progressMessage.textContent = "Upload received. Saving lecture…";
+      progressMessage.textContent = "Upload received. Saving lecture and checking audio…";
     });
     request.addEventListener("load", () => {
       let response;

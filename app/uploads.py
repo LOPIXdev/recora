@@ -12,7 +12,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from app.config import Settings
-from app.storage import SessionWriter, UploadError, sanitize_filename
+from app.audio import probe_audio
+from app.storage import SessionWriter, UploadError, sanitize_filename, save_probe
 
 CHUNK_BYTES = 64 * 1024
 MAX_FIELD_BYTES = 1024
@@ -37,7 +38,7 @@ def file_name_and_type(filename: str, content_type: bytes, kind: str) -> tuple[s
         raise UploadError(415, f"Unsupported {kind} file extension.")
     mime = content_type.decode("latin-1").split(";", 1)[0].strip().lower()
     # Browsers may provide no MIME or only a generic binary MIME. These are
-    # accepted as unverified originals; codec/signature probing is deferred.
+    # accepted as unverified originals; technical probing follows acceptance.
     if mime and mime != "application/octet-stream" and mime not in types[suffix]:
         raise UploadError(415, "File MIME type does not match its supported extension.")
     return name, mime or "application/octet-stream"
@@ -178,7 +179,9 @@ async def receive_lecture(request: Request, settings: Settings) -> dict:
                 await run_in_threadpool(upload.parser.write, chunk[offset:offset + CHUNK_BYTES])
         if declared_length is not None and received != declared_length:
             raise UploadError(400, "Incomplete upload body.")
-        return await run_in_threadpool(upload.finish)
+        session = await run_in_threadpool(upload.finish)
+        probe = await run_in_threadpool(probe_audio, settings, session)
+        return await run_in_threadpool(save_probe, settings, session, probe)
     except (FormParserError, ClientDisconnect) as exc:
         raise UploadError(400, "Malformed or interrupted multipart upload.") from exc
     except (OSError, RuntimeError) as exc:
