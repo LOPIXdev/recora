@@ -232,3 +232,14 @@ def save_segmentation(settings: Settings, session: dict, analysis: dict) -> dict
         stream.write("\n")
     pending.replace(final)
     return updated
+
+
+def save_exports(settings: Settings, session: dict, exports: dict) -> dict:
+    updated = {**session, "audio_exports": exports}
+    pending = safe_path(settings.data_root, "lectures", session["lecture_id"], "exports.pending.json")
+    final = safe_path(settings.data_root, "lectures", session["lecture_id"], "session.json")
+    with pending.open("x", encoding="utf-8") as stream:
+        json.dump(updated, stream, ensure_ascii=False, indent=2, allow_nan=False)
+        stream.write("\n")
+    pending.replace(final)
+    return updated

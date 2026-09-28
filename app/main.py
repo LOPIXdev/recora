@@ -1,4 +1,4 @@
-"""Local upload, probe, normalization, and segmentation planning endpoints."""
+"""Local upload, probe, normalization, planning, and verified part endpoints."""
 
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -10,10 +10,11 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import Settings, load_settings
 from app.diagnostics import data_status, system_status
-from app.storage import LECTURE_ID, UploadError, read_session, safe_path, save_processing, save_segmentation
+from app.storage import LECTURE_ID, UploadError, read_session, safe_path, save_processing, save_segmentation, save_exports
 from app.audio import analyze_segmentation
 from app.normalization import normalize_audio, file_hash
 from app.uploads import receive_lecture
+from app.exports import export_audio_parts, part_download
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -42,9 +43,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         })
                     analysis = session.get("audio_segmentation")
                     if isinstance(analysis, dict) and analysis.get("status") == "running":
-                        save_segmentation(application.state.settings, session, {
+                        session = save_segmentation(application.state.settings, session, {
                             **analysis, "status": "interrupted", "success": False,
                             "error": "Quiet analysis was interrupted by server restart. Audio retained.",
+                        })
+                    exports = session.get("audio_exports")
+                    if isinstance(exports, dict) and exports.get("status") == "running":
+                        save_exports(application.state.settings, session, {
+                            **exports, "status": "interrupted", "success": False,
+                            "error": "Audio part export was interrupted by server restart. Source audio retained.",
                         })
                 except (UploadError, OSError):
                     pass
@@ -150,6 +157,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise UploadError(503, "Segmentation metadata could not be saved. Audio retained; check local storage.") from exc
         finally:
             lock.release()
+
+    @application.post("/api/lectures/{lecture_id}/export-parts")
+    def export_parts(lecture_id: str):
+        lock = application.state.processing_lock
+        if not lock.acquire(blocking=False):
+            raise UploadError(409, "Another audio processing request is active. Try again when it finishes.")
+        try:
+            current_settings = application.state.settings
+            session = read_session(current_settings, lecture_id)
+            save_exports(current_settings, session, {"status": "running", "success": False, "error": None})
+            # Retain the previous completed result for idempotent reuse.
+            result = export_audio_parts(current_settings, session)
+            return save_exports(current_settings, session, result)
+        except OSError as exc:
+            raise UploadError(503, "Export metadata could not be saved. Source retained; check local storage.") from exc
+        finally:
+            lock.release()
+
+    @application.get("/api/lectures/{lecture_id}/audio-parts/{run_id}/{part_index}")
+    def download_part(lecture_id: str, run_id: str, part_index: int):
+        path, media_type = part_download(application.state.settings, lecture_id, run_id, part_index)
+        return FileResponse(path, media_type=media_type, filename=path.name)
 
     return application
 

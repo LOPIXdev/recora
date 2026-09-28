@@ -1,8 +1,8 @@
 # Recora v1 architecture
 
 Status: diagnostics, lecture uploads, the upload UI, Step 2.1 audio probing, and
-Step 2.2 opt-in normalization and Step 2.3 quiet detection/boundary planning are
-implemented. Actual splitting and overlap exports remain deferred.
+Step 2.2 opt-in normalization, Step 2.3 quiet detection/boundary planning, and
+Step 2.4 verified overlapping audio-part exports are implemented.
 [SCOPE.md](SCOPE.md) defines the v1 responsibilities and invariants.
 
 ## Runtime and module boundaries
@@ -22,21 +22,22 @@ Keep these modules small and concrete:
 | `app/pipeline.py` | Ordered workflow, progress, failure handling, one active processing run |
 | `app/audio.py` | Implemented: read-only probe, quiet detection, source validation, generated analysis metadata |
 | `app/normalization.py` | Implemented: EBU measurements, bounded gain, AAC output, integrity checks |
-| `app/segmentation.py` | Implemented: pure nominal boundary planning; no filesystem or subprocess work |
+| `app/segmentation.py` | Implemented: pure nominal boundary planning and export ranges; no filesystem or subprocess work |
+| `app/exports.py` | Implemented: saved-plan/source validation, sample cuts, AAC exports, verification and downloads |
 
 The UI uploads files, displays progress/errors, and lists verified part downloads.
 Routes resolve server-generated lecture/run/part IDs; they never accept arbitrary
 filesystem paths. Normalization uses FastAPI's existing threadpool with one active
-request guarded by an in-process lock shared with quiet analysis. Status remains responsive and busy returns
+request guarded by an in-process lock shared with quiet analysis and exports. Status remains responsive and busy returns
 409. POST waits for completion; there is no durable queue or generic job framework.
-Persist status in JSON. On restart, mark running normalization/quiet analysis as interrupted;
+Persist status in JSON. On restart, mark running normalization/quiet analysis/exports as interrupted;
 do not silently resume or claim completion. Use one Uvicorn worker.
 
 ## Proposed directory structure
 
 The tree below describes v1's intended structure. Diagnostics, upload/session
 storage, read-only `app/audio.py` probing, opt-in `app/normalization.py`, and the
-static upload UI exist. Quiet analysis/plans now exist; part exports are future work.
+static upload UI exist. Quiet analysis/plans and verified audio-part exports exist.
 FastAPI serves the page at `/` and packaged assets at `/static`;
 the data root is never mounted. Metadata is rendered with textContent, and only
 validated lecture IDs become status links.
@@ -86,6 +87,12 @@ Recora/
           <run_id>/
             segmentation.json     implemented: source, settings, quiet regions, nominal plan
             quiet.stderr.txt      implemented: private bounded diagnostic tail
+          <export_run_id>/
+            segmentation.json     implemented: approved plan plus source, parts, overlap, verification
+            audio_parts/
+              part_01.m4a         implemented: AAC cut part; .mp3 for a compatible full-length copy
+            part_*.stderr.txt     implemented: private export/decode diagnostics
+          <future_run_id>/
             manifest.json         settings, tool versions, status, errors, source intervals
             analysis/             probe, loudness, quiet regions, boundary plan
             parts/part_001.wav    stable ordered names within each run
@@ -128,7 +135,7 @@ and byte count at acceptance for integrity checks.
    Verify the encoded copy with a second measurement and re-probe. AAC M4A uses
    128 kb/s mono or 192 kb/s stereo, supported source rate, and unchanged channels.
    This compact delivery copy replaces the earlier PCM working-copy proposal for
-   Step 2.2; downstream segmentation precision/format remains a future decision.
+   Step 2.2; Step 2.4 also uses AAC/M4A for compact cut parts.
    Do not trim, change tempo, denoise, or apply an EQ/compression chain. Recheck
    original SHA-256; reject unexpected duration/start shifts with a fixed codec
    tolerance. Original silence intervals stay on the master timeline. Skipped
@@ -152,15 +159,24 @@ and byte count at acceptance for integrity checks.
    and `session.json.audio_segmentation`. Keep normalization status/downloads
    independent. The UI previews intervals/reasons and reloads via `/?lecture=<id>`;
    plans from earlier processing runs are labeled. No audio splitting happens here.
-6. Deferred: add overlap to exports, without moving nominal boundaries. For nominal interval
+6. Add configurable overlap (default 5 seconds, validated 0–60) to exports, without moving nominal boundaries. For nominal interval
    `[b_i, b_next]`, export `[b_i, min(duration, b_next + 5)]`; the final part ends at
    duration. The following part starts at `b_next`, repeating up to five seconds.
    Thus nominal parts stay around the target and exports may be five seconds longer.
-7. Deferred: export PCM WAV parts by decoding and cutting at planned timestamps; avoid
-   packet-aligned stream-copy cuts that can drift from requested boundaries. Probe
-   each output, record actual duration, and finalize its temporary file only after
-   verification. Mark the run complete only after all parts pass coverage and
-   duration checks. Failures retain originals and identify incomplete outputs.
+7. On explicit `POST /api/lectures/{lecture_id}/export-parts`, validate the current
+   saved plan against session metadata and the verified source; never replan.
+   Export AAC-LC M4A at 128 kb/s mono / 192 kb/s stereo, retaining channels and
+   supported source rate (otherwise 48 kHz). Decode from the source and trim by
+   rounded sample counters, then rebase only each part's local timestamps. Avoid
+   packet-aligned stream-copy cuts. Full-length single-stream AAC/M4A or MP3 needs
+   no cut and is byte-copied. Reuse a completed identical export after checking hashes;
+   new settings/plans get new run directories. No previous part is transcoded.
+   Probe each output and fully decode it. Nonempty size, expected format, positive
+   measured duration, and fixed codec-duration/start allowance gate publication.
+   Store the unchanged plan and detailed parts in `generated/<export_run_id>/segmentation.json`
+   and `session.json.audio_exports`. Only overall success exposes downloads via
+   server-generated lecture/run IDs and part indices; verify each size/hash again.
+   Failures retain originals and identify incomplete outputs. ZIP/photo mapping is deferred.
 
 All times are seconds relative to the original audio's first decoded sample,
 not wall-clock time or raw container start timestamps. Record container start
@@ -189,9 +205,9 @@ is required. Upload parsing now uses python-multipart; HTTPX2 is test-only.
 
 - This is a single-user local workflow with sequential processing.
 - Loopback access is the initial runtime default; remote access is deferred.
-- Step 2.2 uses AAC M4A for a compact processed upload copy. Proposed segmentation
-  exports remain PCM WAV until that later phase decides its delivery format.
-  Originals retain their uploaded formats and bytes.
+- Steps 2.2 and 2.4 use AAC M4A for compact processed audio/cut parts. Full-length
+  single-stream AAC/M4A and MP3 copies avoid another encoding pass. Originals
+  retain their uploaded formats and bytes.
 - The exact audio/photo allowlists, upload limits, loudness targets, quiet settings,
   and timing tolerance will be explicit and validated during implementation.
 - Existing setup plans describe broader phases; this architecture and the current

@@ -22,7 +22,9 @@ class WebTests(unittest.TestCase):
         self.assertIn("PROCESS LECTURE", response.text)
         self.assertIn('id="plan-button"', response.text)
         self.assertIn('id="segmentation-preview"', response.text)
-        self.assertIn("No audio parts have been created", response.text)
+        self.assertIn("Nominal ranges before export overlap", response.text)
+        self.assertIn('id="export-button"', response.text)
+        self.assertIn('id="audio-part-list"', response.text)
         for path, mime in (("/static/styles.css", "text/css"), ("/static/app.js", "javascript")):
             asset = self.client.get(path)
             self.assertEqual(asset.status_code, 200)

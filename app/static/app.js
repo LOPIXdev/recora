@@ -20,6 +20,9 @@
   const planButton = document.getElementById("plan-button");
   const segmentationMessage = document.getElementById("success-segmentation");
   let canPlan = false;
+  let canExport = false;
+  const exportButton = document.getElementById("export-button");
+  const exportStatus = document.getElementById("export-status");
 
   function localToday() {
     const today = new Date();
@@ -52,6 +55,7 @@
     fields.disabled = value;
     form.setAttribute("aria-busy", String(value));
     planButton.disabled = value || !canPlan;
+    exportButton.disabled = value || !canExport;
   }
 
   function showSuccess(session) {
@@ -86,6 +90,7 @@
     lastLecture = session.lecture_id;
     showProcessing(session);
     showSegmentation(session);
+    showExports(session);
     normalizeButton.disabled = !(probe && probe.success);
     document.getElementById("lecture-status").href = `/api/lectures/${encodeURIComponent(session.lecture_id)}`;
     document.getElementById("preview-link").href = `/?lecture=${encodeURIComponent(session.lecture_id)}`;
@@ -143,6 +148,9 @@
     const preview = document.getElementById("segmentation-preview");
     const segments = document.getElementById("segment-list");
     const boundaries = document.getElementById("boundary-list");
+    canExport = Boolean(analysis && analysis.success && analysis.plan && analysis.source
+      && canPlan && analysis.source.processing_run_id === session.audio_processing.run_id);
+    exportButton.disabled = uploading || !canExport;
     preview.hidden = true;
     segments.replaceChildren();
     boundaries.replaceChildren();
@@ -156,7 +164,7 @@
     }
     const plan = analysis.plan;
     const currentRun = session.audio_processing && session.audio_processing.run_id;
-    const stale = !canPlan || analysis.source.processing_run_id !== currentRun;
+    const stale = !canPlan || !analysis.source || analysis.source.processing_run_id !== currentRun;
     segmentationMessage.textContent = `${plan.segments.length} planned segments · ${analysis.quiet_regions.length} quiet regions · ${timelineTime(plan.timeline_end_seconds)} total${stale ? " · Earlier audio processing run; plan again for current audio" : ""}`;
     for (const segment of plan.segments) {
       const item = document.createElement("li");
@@ -177,6 +185,57 @@
     preview.hidden = false;
   }
 
+  function showExports(session) {
+    const exports = session.audio_exports;
+    const results = document.getElementById("export-results");
+    const list = document.getElementById("audio-part-list");
+    results.hidden = true;
+    list.replaceChildren();
+    if (!exports) {
+      exportStatus.textContent = "Not exported";
+      return;
+    }
+    if (!exports.success || !Array.isArray(exports.parts) || !/^[0-9a-f]{32}$/.test(exports.run_id)) {
+      exportStatus.textContent = exports.error || "Audio parts are being exported.";
+      return;
+    }
+    const stale = !session.audio_segmentation || !canExport
+      || exports.plan_run_id !== session.audio_segmentation.run_id;
+    exportStatus.textContent = `${timelineTime(exports.total_duration_seconds)} total · ${exports.parts.length} parts · Up to ${exports.overlap_seconds}s overlap${stale ? " · Earlier plan; export again for the current plan" : ""}`;
+    for (const part of exports.parts) {
+      if (!part.success || !Number.isInteger(part.part_index) || part.part_index < 1) continue;
+      const item = document.createElement("li");
+      const details = document.createElement("p");
+      details.textContent = `${part.global_start_human} → ${part.global_end_human} · ${timelineTime(part.duration_seconds)} · ${fileSize(part.size_bytes)}`;
+      const link = document.createElement("a");
+      link.className = "status-link";
+      link.textContent = `Download part ${part.part_index} →`;
+      link.href = `/api/lectures/${encodeURIComponent(session.lecture_id)}/audio-parts/${encodeURIComponent(exports.run_id)}/${part.part_index}`;
+      item.append(details, link);
+      list.append(item);
+    }
+    results.hidden = false;
+  }
+
+  exportButton.addEventListener("click", async () => {
+    if (uploading || !lastLecture || !canExport) return;
+    normalizeButton.disabled = true;
+    setBusy(true);
+    exportStatus.textContent = "Exporting and verifying audio parts… This may take several minutes.";
+    document.getElementById("export-results").hidden = true;
+    try {
+      const response = await fetch(`/api/lectures/${encodeURIComponent(lastLecture)}/export-parts`, { method: "POST" });
+      const session = await response.json();
+      if (!response.ok) throw new Error(typeof session.detail === "string" ? session.detail : "Export request failed.");
+      showExports(session);
+    } catch (failure) {
+      exportStatus.textContent = `${failure.message || "Connection lost."} Check lecture status before retrying. Source audio retained.`;
+    } finally {
+      setBusy(false);
+      normalizeButton.disabled = false;
+    }
+  });
+
   planButton.addEventListener("click", async () => {
     if (uploading || !lastLecture || !canPlan) return;
     normalizeButton.disabled = true;
@@ -187,6 +246,7 @@
       const session = await response.json();
       if (!response.ok) throw new Error(typeof session.detail === "string" ? session.detail : "Planning request failed.");
       showSegmentation(session);
+      showExports(session);
     } catch (failure) {
       segmentationMessage.textContent = `${failure.message || "Connection lost."} Check lecture status before retrying. Audio retained.`;
     } finally {
@@ -207,6 +267,7 @@
       if (!response.ok) throw new Error(typeof session.detail === "string" ? session.detail : "Processing request failed.");
       showProcessing(session);
       showSegmentation(session);
+      showExports(session);
     } catch (failure) {
       processingMessage.textContent = `${failure.message || "Connection lost."} Check lecture status before retrying. Originals retained.`;
     } finally {

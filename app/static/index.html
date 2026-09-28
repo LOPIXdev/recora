@@ -81,7 +81,14 @@
         <ol id="segment-list"></ol>
         <h3>Boundary choices</h3>
         <ol id="boundary-list"></ol>
-        <p class="hint">Preview only. No audio parts have been created.</p>
+        <p class="hint">Nominal ranges before export overlap.</p>
+      </div>
+      <button id="export-button" type="button" disabled>Export audio parts</button>
+      <p class="hint">Uses the current plan. Parts repeat a small amount of audio at each boundary.</p>
+      <p id="export-status" role="status" aria-live="polite">Not exported</p>
+      <div id="export-results" hidden>
+        <h3>Audio parts</h3>
+        <ol id="audio-part-list"></ol>
       </div>
       <a id="preview-link" class="status-link">Reopen lecture preview →</a>
       <a id="lecture-status" class="status-link">View lecture status <span aria-hidden="true">→</span></a>

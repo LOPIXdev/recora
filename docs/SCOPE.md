@@ -63,7 +63,7 @@
 Implemented: the local FastAPI server, environment diagnostics, secure lecture
 uploads, session metadata retrieval, a small mobile-first upload page, and the
 Step 2.1 read-only ffprobe layer, Step 2.2 opt-in conservative normalization, and
-Step 2.3 quiet detection and segmentation planning.
+Step 2.3 quiet detection and segmentation planning, and Step 2.4 verified part exports.
 Upload-time checks cover filenames,
 extensions, MIME headers, and size/count limits. Accepted audio is probed with
 a timeout; success/failure and optional media properties are stored separately
@@ -79,5 +79,10 @@ analyzes that verified source, preserves all quiet time, saves generated JSON, a
 previews contiguous segments and boundary reasons. Default target/window is
 25 minutes / 20–27 minutes, with configurable -40 dBFS / 1-second quiet detection
 and deterministic exact-target fallback. Short files remain one planned segment.
-Actual splitting/overlap exports, photo/EXIF processing, ZIP exports, and the
-broader pipeline remain deferred.
+Export explicitly approves the current saved plan. Parts preserve full coverage,
+extend nominal ends by up to five configurable seconds, and use compact AAC/M4A
+with sample-based cuts. A full-length compatible AAC/M4A or MP3 source can be
+copied unchanged. Probe/full-decode/size/duration/source-hash checks gate success
+and downloads; failed or interrupted runs stay unavailable. The UI shows ranges,
+local durations, sizes, and verified per-part downloads. Photo/EXIF processing,
+photo-to-part mapping, ZIP exports, and the broader pipeline remain deferred.

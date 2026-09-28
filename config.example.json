@@ -10,5 +10,6 @@
   "minimum_quiet_seconds": 1,
   "target_segment_seconds": 1500,
   "segment_window_min_seconds": 1200,
-  "segment_window_max_seconds": 1620
+  "segment_window_max_seconds": 1620,
+  "overlap_seconds": 5
 }

@@ -1,4 +1,4 @@
-"""Deterministic nominal boundary planning. No audio writes or exports."""
+"""Pure nominal boundary planning and export ranges. No audio or file writes."""
 
 import math
 
@@ -62,3 +62,51 @@ def plan_boundaries(duration: float, quiet_regions: list[dict], settings: Settin
                      for index, (start, end) in enumerate(zip(points, points[1:]), 1)],
         "audio_split": False, "silence_removed": False,
     }
+
+
+def export_ranges(plan: dict, overlap: float) -> list[dict]:
+    """Validate the saved plan; extend only nominal ends, never move boundaries."""
+    def valid_number(value):
+        return type(value) in (int, float) and math.isfinite(value)
+
+    if not valid_number(overlap) or not 0 <= overlap <= 60:
+        raise ValueError("Invalid overlap duration.")
+    if not isinstance(plan, dict) or plan.get("schema_version") != 1:
+        raise ValueError("A supported segmentation plan is required.")
+    duration = plan.get("timeline_end_seconds")
+    if (plan.get("timeline") != "original_media_relative_seconds" or plan.get("timeline_start_seconds") != 0
+            or not valid_number(duration) or duration <= 0 or plan.get("silence_removed") is not False):
+        raise ValueError("The plan must preserve the complete source timeline.")
+    segments, boundaries = plan.get("segments"), plan.get("boundaries")
+    if (not isinstance(segments, list) or not 1 <= len(segments) <= 10000
+            or not isinstance(boundaries, list) or len(boundaries) != len(segments) - 1):
+        raise ValueError("The plan has invalid segments or boundaries.")
+    parts = []
+    previous_end = 0.0
+    for index, segment in enumerate(segments, 1):
+        if not isinstance(segment, dict):
+            raise ValueError("The plan has invalid segment records.")
+        start, end, length = (segment.get(key) for key in
+                              ("global_start_seconds", "global_end_seconds", "duration_seconds"))
+        if (not all(valid_number(value) for value in (start, end, length))
+                or type(segment.get("segment_index")) is not int or segment["segment_index"] != index
+                or start != previous_end or not 0 <= start < end <= duration
+                or abs(length - (end - start)) > 1e-6):
+            raise ValueError("Nominal segments must cover the source in order without gaps.")
+        if index < len(segments):
+            boundary = boundaries[index - 1]
+            if (not isinstance(boundary, dict) or type(boundary.get("boundary_index")) is not int
+                    or boundary["boundary_index"] != index or boundary.get("global_timestamp_seconds") != end):
+                raise ValueError("Segment ends must match the saved boundaries.")
+        parts.append({"part_index": index, "nominal_start_seconds": start, "nominal_end_seconds": end,
+                      "global_start_seconds": start, "global_end_seconds": min(duration, end + overlap)})
+        previous_end = end
+    if previous_end != duration:
+        raise ValueError("The final segment must reach the full source duration.")
+    for index, part in enumerate(parts):
+        part["overlap_before_seconds"] = (max(0.0, parts[index - 1]["global_end_seconds"]
+                                               - part["global_start_seconds"]) if index else 0.0)
+        part["overlap_after_seconds"] = (max(0.0, part["global_end_seconds"]
+                                              - parts[index + 1]["global_start_seconds"])
+                                             if index + 1 < len(parts) else 0.0)
+    return parts

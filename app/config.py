@@ -22,6 +22,7 @@ class Settings:
     target_segment_seconds: float = 1500.0
     segment_window_min_seconds: float = 1200.0
     segment_window_max_seconds: float = 1620.0
+    overlap_seconds: float = 5.0
 
     def __post_init__(self):
         for key in SEGMENTATION_KEYS:
@@ -35,10 +36,12 @@ class Settings:
         if not (1 <= self.segment_window_min_seconds <= self.target_segment_seconds
                 <= self.segment_window_max_seconds <= 86400):
             raise ValueError("Segment window must satisfy 1 <= minimum <= target <= maximum <= 86400 seconds.")
+        if not 0 <= self.overlap_seconds <= 60:
+            raise ValueError("overlap_seconds must be between 0 and 60 seconds.")
 
 
 SEGMENTATION_KEYS = {"quiet_threshold_db", "minimum_quiet_seconds", "target_segment_seconds",
-                     "segment_window_min_seconds", "segment_window_max_seconds"}
+                     "segment_window_min_seconds", "segment_window_max_seconds", "overlap_seconds"}
 
 
 def load_settings(project_root: Path = PROJECT_ROOT) -> Settings:

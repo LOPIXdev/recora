@@ -14,8 +14,8 @@ authentication, or cloud deployment. Photos are stored only; processing is defer
 The current implementation provides a small mobile-first lecture upload page,
 health/environment diagnostics, secure session uploads, read-only audio probing,
 opt-in conservative normalization, quiet-region detection, segmentation planning,
-and metadata retrieval/downloads. Audio splitting, photo processing, and ZIP
-exports remain deferred.
+verified overlapping audio-part exports, and metadata retrieval/downloads.
+Photo processing and ZIP exports remain deferred.
 
 ## Run on Windows
 
@@ -321,7 +321,7 @@ M4A avoids the size of full-length PCM WAV (about 58 MB/hour mono or 86 MB/hour
 stereo at these bitrates, plus small muxing overhead). It is a common AAC container
 and is listed by [OpenAI's audio input API](https://platform.openai.com/docs/api-reference/audio/createTranscription).
 Compatibility and size limits of the particular ChatGPT upload flow still apply;
-Recora adds no API integration. Actual segment export remains deferred.
+Recora adds no API integration. Step 2.4 uses this compact container for cut parts.
 
 ## Step 2.3: quiet detection and boundary preview
 
@@ -372,7 +372,8 @@ Files at or below target duration remain one planned segment. A final remainder
 may be short. The plan records internal boundary indices, global seconds, reason,
 quiet start/end, ideal timestamp, and absolute distance. Separate timeline endpoints
 and contiguous segment intervals cover exactly `[0, full processed duration]`;
-there are no gaps, silence removal, overlaps, or exported parts in this step.
+there are no gaps or silence removal. Step 2.3 only plans; Step 2.4 adds overlap
+and exports the audio from those saved intervals.
 Distance and interval duration make selection transparent without a confidence
 score that could suggest semantic understanding.
 
@@ -387,6 +388,92 @@ processing run; choose **Plan segments** again for the current source.
 Manual check: analyze a real long classroom recording, then listen around each
 proposed boundary in the original/processed recording. Tune explicit settings only
 when needed. Automated fixture checks do not replace this listening check.
+
+## Step 2.4: export audio parts
+
+After checking the plan, choose **Export audio parts**. This action approves that
+saved plan for export; it does not detect quiet again or change nominal boundaries.
+`POST /api/lectures/{lecture_id}/export-parts` requires a successful plan linked to
+the current verified processed source. A stale plan, source hash mismatch, changed
+saved plan, or nominal timeline gap is refused. The original remains immutable;
+the `not_needed` original is still the processed source when no boost was needed.
+
+The configurable `overlap_seconds` defaults to **5**, accepts finite values from
+0 to 60, and extends only each nominal end:
+
+```text
+nominal [start, end] -> exported [start, min(full_duration, end + overlap)]
+```
+
+For nominal boundaries 25:00 and 50:00 in a 61-minute recording:
+
+| Part | Global source interval | Requested local duration | Repeated before / after |
+| --- | --- | --- | --- |
+| 01 | 00:00–25:05 | 25:05 | 0s / 5s |
+| 02 | 25:00–50:05 | 25:05 | 5s / 5s |
+| 03 | 50:00–61:00 | 11:00 | 5s / 0s |
+
+The following part starts at the unchanged nominal boundary, so the pair repeats
+up to five seconds total. Near the recording end, overlap is capped by available
+audio. First start is zero; final end is the full source duration. Global source
+ranges and nominal ownership remain separate from measured part-local durations.
+
+Cut parts are **AAC-LC in M4A**, targeting 128 kb/s mono or 192 kb/s stereo, with
+channels preserved. Source sample rate is retained when supported by AAC;
+otherwise it is resampled to 48 kHz without changing playback speed. This avoids
+large PCM WAV delivery files and uses the same compact container as Step 2.2.
+Actual size/bitrate depends on audio and source rate; silence compresses especially
+well. No gain, loudness adjustment, denoise, or silence-removal filter is applied.
+
+Multi-part exports **require one new encoding pass per part**, directly from the
+verified processed source. They are not packet-aligned stream-copy cuts: FFmpeg
+[`atrim` sample counters](https://ffmpeg.org/ffmpeg-filters.html#atrim) select the
+decoded sample range, rounded to the nearest source sample, and `asetpts` rebases
+only the resulting part to local time zero. No fast packet seeking is used. This
+favors predictable audio boundaries over optimizing decode time. Parts never
+become sources for later parts. A single full-length, single-stream AAC/M4A or MP3
+source is byte-copied instead, preserving its format and avoiding unnecessary
+re-encoding. Repeated export requests with unchanged source, plan, policy, and
+overlap reuse the previous result after checking its metadata and every file hash.
+
+Each new run owns this layout; previous runs and planner metadata stay intact:
+
+```text
+data/lectures/<lecture_id>/generated/<export_run_id>/
+  segmentation.json
+  audio_parts/
+    part_01.m4a
+    part_02.m4a
+    part_03.m4a
+  part_01_encode.stderr.txt   # bounded private diagnostics
+  part_01_decode.stderr.txt
+```
+
+The export JSON embeds the approved nominal plan unchanged and records each
+part's filename/index, nominal/global intervals and human timestamps, source file,
+requested and measured duration, overlap before/after, method, success/error,
+size, SHA-256, and probe/decode verification. `audio_exports` exposes the same
+result in lecture status. New files are written under temporary names, then probed
+for positive duration, codec/rate/channels, and nonempty size and fully decoded
+before publication. Encoded duration/start tolerance is fixed at
+`max(0.05, 2048 / min(source_rate, output_rate))` seconds, never a fraction of a
+long lecture. Sample rounding is at most half a source sample. Copy verification
+requires identical bytes and exact probed duration. Tolerances and measured
+deltas are recorded; unexpected mismatches fail the export.
+
+Successful runs require nominal full coverage, nonnegative capped export ranges,
+every part passing verification, and source/original hashes matching after export.
+Partial/failed/interrupted runs are unavailable for download. Status remains
+responsive under the existing shared processing lock; restart marks an unfinished
+export interrupted without resuming it. Normalization and planner status remain
+independent. The mobile result shows total duration, part count, each source range,
+local duration, size, and its verified download link. Old runs remain downloadable
+and are labeled when they belong to an earlier plan.
+
+`GET /api/lectures/{lecture_id}/audio-parts/{export_run_id}/{part_index}` resolves
+only server-generated IDs and ordered filenames. It verifies size/hash before
+serving an accepted part. The data directory remains private, not a static mount.
+There is no ZIP export, photo mapping, transcription, or remote-access change.
 
 ## Tests
 
@@ -408,6 +495,11 @@ coverage, configuration, complete-log parsing, integrity failures, reruns, share
 locking, and restart recovery. Real FFmpeg tests generate near-target, absent,
 multiple-candidate, very-short, and below-target audio; compare repeated plans;
 and verify boosted-source selection and stereo with one active channel.
+Export tests exercise short files and full-length byte copies, a generated
+61-minute recording with three playable outputs, overlap/end caps, unchanged
+plans/hashes, sample-aligned pause positions, stereo bitrate, missing/stale/tampered
+sources and plans, duration/size/decode failures, idempotent reuse, verified download
+routes, shared locking, partial-run refusal, and restart interruption.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
