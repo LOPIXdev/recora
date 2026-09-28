@@ -1,0 +1,147 @@
+"use strict";
+
+(() => {
+  const form = document.getElementById("lecture-form");
+  const fields = document.getElementById("upload-fields");
+  const course = document.getElementById("course");
+  const date = document.getElementById("lecture-date");
+  const audio = document.getElementById("audio");
+  const photos = document.getElementById("photos");
+  const progress = document.getElementById("upload-progress");
+  const progressBar = document.getElementById("progress-bar");
+  const progressMessage = document.getElementById("progress-message");
+  const error = document.getElementById("upload-error");
+  const success = document.getElementById("upload-success");
+  let uploading = false;
+
+  function localToday() {
+    const today = new Date();
+    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  }
+
+  function fileSize(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    const unit = bytes < 1024 * 1024 ? "KiB" : bytes < 1024 ** 3 ? "MiB" : "GiB";
+    const divisor = unit === "KiB" ? 1024 : unit === "MiB" ? 1024 ** 2 : 1024 ** 3;
+    return `${(bytes / divisor).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${unit}`;
+  }
+
+  function selections() {
+    error.hidden = true;
+    const file = audio.files[0];
+    document.getElementById("audio-selection").textContent = file ? `${file.name} · ${fileSize(file.size)}` : "No audio selected";
+    const count = photos.files.length;
+    document.getElementById("photo-count").textContent = `${count} ${count === 1 ? "photo" : "photos"} selected`;
+  }
+
+  function showError(message) {
+    error.textContent = message;
+    error.hidden = false;
+    error.focus();
+  }
+
+  function setBusy(value) {
+    uploading = value;
+    fields.disabled = value;
+    form.setAttribute("aria-busy", String(value));
+  }
+
+  function showSuccess(session) {
+    // Server metadata is always inserted as text. Only a validated server ID
+    // becomes a same-origin URL; filenames never become HTML or URL paths.
+    if (!session || !/^[0-9a-f]{32}$/.test(session.lecture_id)
+        || typeof session.course_name !== "string" || typeof session.lecture_date !== "string"
+        || typeof session.original_audio_filename !== "string"
+        || !Array.isArray(session.uploaded_image_filenames)) {
+      throw new Error("Invalid session response");
+    }
+    const values = {
+      "success-course": session.course_name,
+      "success-date": session.lecture_date,
+      "success-id": session.lecture_id,
+      "success-audio": session.original_audio_filename,
+      "success-images": String(session.uploaded_image_filenames.length),
+    };
+    for (const [id, value] of Object.entries(values)) document.getElementById(id).textContent = value;
+    document.getElementById("lecture-status").href = `/api/lectures/${encodeURIComponent(session.lecture_id)}`;
+    success.hidden = false;
+    form.reset();
+    date.value = localToday();
+    selections();
+    document.getElementById("success-title").focus();
+  }
+
+  audio.addEventListener("change", selections);
+  photos.addEventListener("change", selections);
+  course.addEventListener("input", () => course.setCustomValidity(""));
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (uploading) return;
+    course.setCustomValidity(course.value.trim() ? "" : "Enter a course name.");
+    if (!form.reportValidity()) return;
+    if (audio.files.length !== 1 || audio.files[0].size === 0) {
+      showError("Choose one audio file that is not empty.");
+      return;
+    }
+
+    // Capture the payload before disabling the form. Disabled fields otherwise
+    // disappear from native FormData construction.
+    const payload = new FormData();
+    payload.append("course_name", course.value.trim());
+    payload.append("lecture_date", date.value);
+    payload.append("audio", audio.files[0]);
+    for (const photo of photos.files) payload.append("images", photo);
+    error.hidden = true;
+    success.hidden = true;
+    progress.hidden = false;
+    progressBar.value = 0;
+    progressMessage.textContent = "Uploading…";
+    setBusy(true);
+
+    const request = new XMLHttpRequest();
+    request.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable) {
+        const percent = Math.min(100, Math.round(event.loaded / event.total * 100));
+        progressBar.value = percent;
+        progressMessage.textContent = `Uploading… ${percent}%`;
+      } else {
+        progressBar.removeAttribute("value");
+      }
+    });
+    request.upload.addEventListener("load", () => {
+      progressBar.value = 100;
+      progressMessage.textContent = "Upload received. Saving lecture…";
+    });
+    request.addEventListener("load", () => {
+      let response;
+      try { response = JSON.parse(request.responseText); } catch { response = null; }
+      if (request.status === 201) {
+        try { showSuccess(response); }
+        catch { showError("The upload finished, but its confirmation could not be read. Check before uploading again."); }
+      } else {
+        const detail = response && typeof response.detail === "string" ? response.detail.slice(0, 220) : "Upload failed. Check your files and try again.";
+        showError(detail);
+      }
+    });
+    request.addEventListener("error", () => showError("Connection lost. The lecture may have been saved; check before uploading again."));
+    request.addEventListener("abort", () => showError("Upload interrupted. Check before uploading again."));
+    request.addEventListener("loadend", () => {
+      progress.hidden = true;
+      setBusy(false);
+    });
+    // Let the browser set multipart Content-Type and its boundary.
+    try {
+      request.open("POST", "/api/lectures");
+      request.send(payload);
+    } catch {
+      progress.hidden = true;
+      setBusy(false);
+      showError("Could not start the upload. Try again.");
+    }
+  });
+
+  date.value = localToday();
+  selections();
+  fields.disabled = false;
+})();

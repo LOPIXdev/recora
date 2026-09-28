@@ -1,7 +1,7 @@
 # Recora v1 architecture
 
-Status: v1 architecture; diagnostics and lecture uploads are implemented.
-Audio processing and the frontend remain deferred.
+Status: v1 architecture; diagnostics, lecture uploads, and the upload UI are implemented.
+Audio processing remains deferred.
 [SCOPE.md](SCOPE.md) defines the v1 responsibilities and invariants.
 
 ## Runtime and module boundaries
@@ -31,8 +31,11 @@ interrupted; do not silently resume them or claim completion.
 
 ## Proposed directory structure
 
-The tree below describes v1's intended structure. Diagnostics and upload/session
-storage exist; processing modules, generated outputs, and the UI are future work.
+The tree below describes v1's intended structure. Diagnostics, upload/session
+storage, and the static upload UI exist; processing modules and generated outputs
+are future work. FastAPI serves the page at `/` and packaged assets at `/static`;
+the data root is never mounted. Metadata is rendered with textContent, and only
+validated lecture IDs become status links.
 
 ```text
 Recora/

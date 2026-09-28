@@ -11,9 +11,9 @@ The planned stack is Python, FastAPI, Uvicorn, plain HTML/CSS/JavaScript, and
 local filesystem storage. Recora v1 has no transcription, AI calls, database,
 authentication, or cloud deployment. Photos are stored only; processing is deferred.
 
-The current implementation provides health/environment diagnostics and secure
-lecture-session uploads and metadata retrieval. Audio processing, photo processing,
-ZIP exports, and the mobile UI are not implemented yet.
+The current implementation provides a small mobile-first lecture upload page,
+health/environment diagnostics, secure session uploads, and metadata retrieval.
+Audio processing, photo processing, and ZIP exports are not implemented yet.
 
 ## Run on Windows
 
@@ -34,6 +34,7 @@ To launch without the script:
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
+- [Recora upload page](http://127.0.0.1:8000/) is the main local UI.
 - [Health](http://127.0.0.1:8000/health) returns `{"status":"ok","app":"recora"}`.
 - [System diagnostics](http://127.0.0.1:8000/api/system/status) checks Python,
   both audio tools, their versions, and actual data-directory writes.
@@ -43,6 +44,40 @@ Health indicates the server is responding. Diagnostics return HTTP 200 with
 `status: attention_required` when a prerequisite needs attention. Missing tools
 or unwritable data folders do not prevent health and diagnostics from running.
 Responses omit absolute paths, environment variables, and raw tool output.
+
+## Browser workflow and checks
+
+Enter a course, keep or change the browser's local date, choose one audio file,
+and optionally choose multiple photos. The page shows the audio name/size and
+photo count without previews. `PROCESS LECTURE` uploads originals and creates a
+session only. Progress is shown using [browser upload events](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest/upload);
+controls remain disabled until the request finishes. A successful upload shows
+course, date, lecture ID, stored audio filename, image count, and a link to the
+existing JSON lecture-status endpoint. The form clears to prevent accidental
+repeat uploads. No frontend build step or external assets are needed.
+
+Desktop check: open the main page, upload a small supported audio file with and
+without photos, confirm the summary and status link, and try an unsupported file
+to check the error. Double-clicking during upload should create only one session.
+
+iPhone check: use Safari on the same private Wi-Fi as the Windows PC. For this
+manual LAN test, stop the loopback server and run:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+Open `http://<PC-LAN-IP>:8000/` on the iPhone; its own `localhost` cannot reach
+the PC. The PC's existing private-network firewall rules must permit the connection.
+This temporary binding permits local-network access to the unauthenticated app;
+return to the normal loopback launcher after testing. Recora does not configure
+firewalls, tunnels, or cloud access.
+
+Check the native date picker, Files audio picker, optional multi-photo selection,
+readability in portrait/landscape, progress/disabled controls, and the saved
+summary. Inputs use 17px text, file-picker buttons have 44px minimum tap targets,
+and the main action is at least 54px high. The layout includes safe-area padding.
+Responsive desktop-browser checks do not replace a physical iPhone Safari check.
 
 ## Local configuration
 

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f5ef">
+  <title>Recora — New lecture</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <main class="page">
+    <header class="header">
+      <h1>RECORA<span class="brand-dot" aria-hidden="true">.</span></h1>
+      <p>Your lecture, kept together.</p>
+    </header>
+
+    <section class="card" aria-labelledby="form-title">
+      <h2 id="form-title">New lecture</h2>
+      <p class="intro">One audio file. Photos if you have them.</p>
+      <noscript><p class="error">Enable JavaScript to upload a lecture.</p></noscript>
+      <form id="lecture-form" action="/api/lectures" method="post" enctype="multipart/form-data">
+        <fieldset id="upload-fields" disabled>
+          <legend class="visually-hidden">Lecture details and original files</legend>
+          <div class="field">
+            <label for="course">Course</label>
+            <input id="course" name="course_name" type="text" required maxlength="200"
+                   placeholder="e.g. Physics" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="lecture-date">Lecture date</label>
+            <input id="lecture-date" name="lecture_date" type="date" required>
+          </div>
+          <div class="field">
+            <label for="audio">Audio</label>
+            <input id="audio" name="audio" type="file" required
+                   accept=".m4a,.mp3,.wav,.aac,audio/mp4,audio/mpeg,audio/wav,audio/x-wav,audio/aac"
+                   aria-describedby="audio-selection audio-help">
+            <p id="audio-selection" class="selection" aria-live="polite">No audio selected</p>
+            <p id="audio-help" class="hint">M4A, MP3, WAV or AAC</p>
+          </div>
+          <div class="field">
+            <label for="photos">Photos <span class="optional">Optional</span></label>
+            <input id="photos" name="images" type="file" multiple
+                   accept=".jpg,.jpeg,.png,.heic,.heif,image/jpeg,image/png,image/heic,image/heif"
+                   aria-describedby="photo-count">
+            <p id="photo-count" class="selection" aria-live="polite">0 photos selected</p>
+          </div>
+          <button id="submit-button" type="submit">PROCESS LECTURE <span aria-hidden="true">↗</span></button>
+        </fieldset>
+        <p class="action-note">Saves your original files. Processing comes later.</p>
+      </form>
+
+      <div id="upload-progress" class="feedback" hidden>
+        <p id="progress-message" role="status" aria-live="polite">Uploading…</p>
+        <progress id="progress-bar" max="100" value="0" aria-label="Lecture upload"></progress>
+      </div>
+      <p id="upload-error" class="error feedback" role="alert" tabindex="-1" hidden></p>
+    </section>
+
+    <section id="upload-success" class="card success" aria-labelledby="success-title" hidden>
+      <p class="eyebrow">Originals saved</p>
+      <h2 id="success-title" tabindex="-1">Lecture saved</h2>
+      <dl>
+        <div><dt>Course</dt><dd id="success-course"></dd></div>
+        <div><dt>Date</dt><dd id="success-date"></dd></div>
+        <div><dt>Lecture ID</dt><dd id="success-id" class="identifier"></dd></div>
+        <div><dt>Original audio</dt><dd id="success-audio"></dd></div>
+        <div><dt>Images</dt><dd id="success-images"></dd></div>
+      </dl>
+      <a id="lecture-status" class="status-link">View lecture status <span aria-hidden="true">→</span></a>
+    </section>
+    <footer>Local files. Original timeline.</footer>
+  </main>
+</body>
+</html>

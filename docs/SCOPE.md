@@ -61,7 +61,9 @@
 ## Current step
 
 Implemented: the local FastAPI server, environment diagnostics, secure lecture
-uploads, and session metadata retrieval. Upload-time checks cover filenames,
+uploads, session metadata retrieval, and a small mobile-first upload page.
+Upload-time checks cover filenames,
 extensions, MIME headers, and size/count limits. Media probing is pending and
 must precede future processing. Audio processing, photo/EXIF processing, ZIP
-exports, and the frontend remain deferred.
+exports, and processing controls remain deferred. The UI's action currently
+creates a session only.

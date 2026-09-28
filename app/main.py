@@ -1,9 +1,11 @@
 """Local HTTP entry point; audio and image processing remain deferred."""
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.config import Settings, load_settings
 from app.diagnostics import data_status, system_status
@@ -20,6 +22,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
 
     application = FastAPI(title="Recora", lifespan=lifespan)
+    static_root = Path(__file__).resolve().parent / "static"
+    application.mount("/static", StaticFiles(directory=static_root), name="static")
+
+    @application.get("/", include_in_schema=False)
+    def home():
+        return FileResponse(static_root / "index.html", headers={"Cache-Control": "no-cache"})
 
     @application.exception_handler(UploadError)
     async def upload_error(request: Request, exc: UploadError):

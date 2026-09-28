@@ -1,0 +1,39 @@
+from pathlib import Path
+import tempfile
+import unittest
+
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.main import create_app
+
+
+class WebTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.client = self.enterContext(TestClient(create_app(Settings(data_root=self.root / "data"))))
+
+    def test_home_and_linked_assets_are_served(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("text/html", response.headers["content-type"])
+        self.assertIn("PROCESS LECTURE", response.text)
+        for path, mime in (("/static/styles.css", "text/css"), ("/static/app.js", "javascript")):
+            asset = self.client.get(path)
+            self.assertEqual(asset.status_code, 200)
+            self.assertIn(mime, asset.headers["content-type"])
+
+    def test_static_mount_does_not_expose_backend_or_upload_data(self):
+        private = self.root / "data/lectures/private.txt"
+        private.write_text("private media", encoding="utf-8")
+        for path in ("/data/lectures/private.txt", "/static/%2e%2e/main.py",
+                     "/static/%2e%2e/%2e%2e/data/lectures/private.txt", "/static/main.py"):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 404)
+            self.assertNotIn("private media", response.text)
+
+
+if __name__ == "__main__":
+    unittest.main()
