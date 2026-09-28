@@ -12,6 +12,10 @@ class Settings:
     data_root: Path = PROJECT_ROOT / "data"
     ffmpeg_path: str = "ffmpeg"
     ffprobe_path: str = "ffprobe"
+    max_audio_bytes: int = 1024 * 1024 * 1024
+    max_image_bytes: int = 20 * 1024 * 1024
+    max_images: int = 20
+    max_upload_bytes: int = 2 * 1024 * 1024 * 1024
 
 
 def load_settings(project_root: Path = PROJECT_ROOT) -> Settings:
@@ -22,12 +26,18 @@ def load_settings(project_root: Path = PROJECT_ROOT) -> Settings:
             values = json.loads(config_file.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError) as exc:
             raise ValueError("Cannot read config.local.json as JSON.") from exc
-    allowed = {"data_root", "ffmpeg_path", "ffprobe_path"}
+    path_keys = {"data_root", "ffmpeg_path", "ffprobe_path"}
+    limit_keys = {"max_audio_bytes", "max_image_bytes", "max_images", "max_upload_bytes"}
+    allowed = path_keys | limit_keys
     if not isinstance(values, dict) or set(values) - allowed:
         raise ValueError("Configuration must be an object with supported settings only.")
     if any(not isinstance(value, str) or not value.strip() or "\x00" in value
-           for value in values.values()):
+           for key, value in values.items() if key in path_keys):
         raise ValueError("Configuration values must be nonempty path strings.")
+    for key in limit_keys & values.keys():
+        minimum = 0 if key == "max_images" else 1
+        if type(values[key]) is not int or values[key] < minimum:
+            raise ValueError("Upload limits must be integers with valid positive sizes or a nonnegative image count.")
 
     def local_path(value: str) -> Path:
         path = Path(value)
@@ -46,4 +56,5 @@ def load_settings(project_root: Path = PROJECT_ROOT) -> Settings:
         data_root=local_path(values.get("data_root", "data")),
         ffmpeg_path=tool_path("ffmpeg_path", "ffmpeg"),
         ffprobe_path=tool_path("ffprobe_path", "ffprobe"),
+        **{key: values[key] for key in limit_keys & values.keys()},
     )

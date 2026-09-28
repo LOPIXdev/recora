@@ -11,8 +11,9 @@ The planned stack is Python, FastAPI, Uvicorn, plain HTML/CSS/JavaScript, and
 local filesystem storage. Recora v1 has no transcription, AI calls, database,
 authentication, or cloud deployment. Photos are stored only; processing is deferred.
 
-The current implementation is a minimal server with health and environment
-diagnostics. Audio upload, processing, and the mobile UI are not implemented yet.
+The current implementation provides health/environment diagnostics and secure
+lecture-session uploads and metadata retrieval. Audio processing, photo processing,
+ZIP exports, and the mobile UI are not implemented yet.
 
 ## Run on Windows
 
@@ -36,7 +37,7 @@ To launch without the script:
 - [Health](http://127.0.0.1:8000/health) returns `{"status":"ok","app":"recora"}`.
 - [System diagnostics](http://127.0.0.1:8000/api/system/status) checks Python,
   both audio tools, their versions, and actual data-directory writes.
-- [API documentation](http://127.0.0.1:8000/docs) describes these two endpoints.
+- [API documentation](http://127.0.0.1:8000/docs) describes the endpoints and upload fields.
 
 Health indicates the server is responding. Diagnostics return HTTP 200 with
 `status: attention_required` when a prerequisite needs attention. Missing tools
@@ -52,7 +53,7 @@ Optionally copy the JSON example and edit the local copy:
 Copy-Item config.example.json config.local.json
 ```
 
-Supported settings: `data_root`, `ffmpeg_path`, and `ffprobe_path`.
+Supported path settings: `data_root`, `ffmpeg_path`, and `ffprobe_path`.
 Relative paths resolve from the repository root, independently of the working
 directory. Absolute local paths are supported; use JSON escaping for Windows
 backslashes or forward slashes, e.g. `C:/tools/ffmpeg/bin/ffmpeg.exe`.
@@ -66,26 +67,106 @@ that resolve outside that root are rejected. The data directory is not served.
 If a custom data root is inside the repository, add it to `.gitignore` before
 storing media there; `/data/` is already ignored.
 
-FFmpeg and ffprobe are optional for this diagnostics step and required for later
+FFmpeg and ffprobe are optional for diagnostics/uploads and required for later
 audio processing. If missing, install a Windows FFmpeg distribution manually,
 then put its `bin` directory on PATH and restart the server, or set both executable
 paths in `config.local.json`. Recora never installs or modifies system FFmpeg.
+
+## Lecture uploads
+
+`POST /api/lectures` accepts `multipart/form-data`:
+
+| Field | Requirement |
+| --- | --- |
+| `course_name` | One nonempty text field, at most 200 characters |
+| `lecture_date` | One valid date in `YYYY-MM-DD` format |
+| `audio` | Exactly one nonempty `.m4a`, `.mp3`, `.wav`, or `.aac` file |
+| `images` | Optional repeated file field: `.jpg`, `.jpeg`, `.png`, `.heic`, `.heif` |
+
+From PowerShell, use `curl.exe` explicitly (replace the example file paths):
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/api/lectures `
+  -F "course_name=Physics" `
+  -F "lecture_date=2026-09-28" `
+  -F "audio=@C:/lectures/lecture.m4a;type=audio/mp4" `
+  -F "images=@C:/lectures/board.jpg;type=image/jpeg" `
+  -F "images=@C:/lectures/slide.png;type=image/png"
+```
+
+Omit the `images` fields for an audio-only upload. A successful request returns
+HTTP 201 with `lecture_id`, session metadata, and `uploaded_files`: the stored
+names, MIME headers, byte counts, and SHA-256 hashes of the audio and images.
+Use the returned ID to fetch the same metadata:
+
+```powershell
+curl.exe http://127.0.0.1:8000/api/lectures/0123456789abcdef0123456789abcdef
+```
+
+The ID above is illustrative; unknown IDs return 404. Example completed layout:
+
+```text
+data/lectures/0123456789abcdef0123456789abcdef/
+  session.json
+  original/
+    audio/lecture.m4a
+    images/
+      board.jpg
+      slide.png
+```
+
+IDs are server-generated UUID hex strings. Filenames are safe leaf names:
+path-like and Windows reserved names are rejected; other unsuitable characters
+are replaced, stems shortened, and extensions lowercased. Image-name collisions
+are resolved case-insensitively with `_2`, `_3`, etc. Audio duplicates are rejected.
+`original_audio_filename` and `uploaded_image_filenames` contain the stored names.
+Original file content is preserved exactly, independent of filename sanitization.
+
+Limits are configurable integer values in `config.local.json`:
+
+| Setting | Default |
+| --- | --- |
+| `max_audio_bytes` | 1,073,741,824 (1 GiB per audio file) |
+| `max_image_bytes` | 20,971,520 (20 MiB per image) |
+| `max_images` | 20 (zero disables image uploads) |
+| `max_upload_bytes` | 2,147,483,648 (2 GiB for the entire multipart body) |
+
+The total limit includes multipart overhead and is enforced while streaming,
+even without a `Content-Length` header. Metadata fields are capped at 1,024 UTF-8
+bytes; multipart headers also have fixed small bounds. Files stream directly
+under the configured data root, without default system-temp spooling. Disk work
+runs in a worker thread rather than blocking request handling.
+
+Extensions and supplied MIME types must agree with the allowlists. Missing MIME
+headers and `application/octet-stream` are accepted for browser compatibility.
+These checks do not prove valid media: `media_validation` is `pending`, and
+`processing_status` is `uploaded`. No probing, decoding, EXIF reading, or
+re-encoding occurs. Later processing must probe media before using it.
+
+Validation failures return 422, unsupported types 415, limit violations 413,
+malformed/interrupted bodies 400, ID collisions 409, and storage problems 503.
+Failures close files and clean only the exclusively created incomplete job.
+`session.json` is published last, so incomplete jobs are not retrievable. Once
+published, originals are retained even if the client disconnects before seeing
+the response. Unsafe filesystem links cause writes/cleanup to be refused rather
+than followed; local storage problems may require manual inspection.
 
 ## Tests
 
 Tests use the standard library's unittest runner and HTTPX2 for FastAPI's test
 client, following the current [Starlette guidance](https://starlette.dev/testclient/).
-They use temporary folders and mock audio tools; no audio file or FFmpeg
-installation is required.
+They use temporary folders, generated byte fixtures, and mock audio tools; no
+external audio file or FFmpeg installation is required.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Runtime dependencies are only FastAPI and Uvicorn. HTTPX2 is test-only; upload
-dependencies will be added when uploads are implemented. Direct dependencies
-are pinned to the versions verified in this step.
+Runtime dependencies are FastAPI, Uvicorn, and python-multipart. HTTPX2 is
+test-only. Direct dependencies are pinned to verified versions. Streaming
+ingestion uses the documented [python-multipart callbacks](https://multipart.fastapiexpert.com/api/)
+to enforce upload bounds and control storage paths.
 
 ## Project documentation
 

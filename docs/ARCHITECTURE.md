@@ -1,6 +1,7 @@
 # Recora v1 architecture
 
-Status: proposed architecture; no application code is implemented in this step.
+Status: v1 architecture; diagnostics and lecture uploads are implemented.
+Audio processing and the frontend remain deferred.
 [SCOPE.md](SCOPE.md) defines the v1 responsibilities and invariants.
 
 ## Runtime and module boundaries
@@ -30,8 +31,8 @@ interrupted; do not silently resume them or claim completion.
 
 ## Proposed directory structure
 
-Only the README and two documentation files are added/changed now. The application,
-configuration, tests, and data directories below are proposals for later phases.
+The tree below describes v1's intended structure. Diagnostics and upload/session
+storage exist; processing modules, generated outputs, and the UI are future work.
 
 ```text
 Recora/
@@ -45,6 +46,8 @@ Recora/
     main.py
     config.py
     storage.py
+    uploads.py
+    diagnostics.py
     pipeline.py
     audio.py
     segmentation.py
@@ -57,12 +60,14 @@ Recora/
   requirements.txt                only dependencies required by implemented code
   .gitignore                      exclude local data and environment before uploads
   data/                           configurable local root; not served as static files
+    inbox/
+    temp/
     lectures/
       <lecture_id>/
-        lecture.json              original names, stored names, hashes, probe metadata
+        session.json              stored names, byte counts, hashes, status; probing deferred
         original/
           audio/<safe_name.ext>
-          photos/<sequence>_<safe_name.ext>
+          images/<safe_name.ext>  collision suffixes preserve each original
         generated/
           <run_id>/
             manifest.json         settings, tool versions, status, errors, source intervals
@@ -76,6 +81,10 @@ Lecture and run IDs are server-generated unique identifiers. Deterministic stora
 means a fixed layout and part ordering for a given lecture/run; IDs do not depend
 on user paths or lecture titles. Reruns get new run directories. Original media is
 written once after upload validation and retained even if later processing fails.
+Uploads use exclusive new lecture directories. File writes are bounded while
+streaming, and session.json is published last. Failed incomplete jobs are cleaned
+only within their owned directory; accepted sessions are preserved. Uploads
+currently validate extensions/MIME headers; actual media probing is deferred.
 Metadata can change; original bytes cannot. Store the original audio's SHA-256
 and byte count at acceptance for integrity checks.
 
@@ -130,8 +139,8 @@ the audio implementation phase. Normalization defaults to off.
 Expected minimal Python dependencies are FastAPI, Uvicorn, and `python-multipart`
 for browser uploads. FFmpeg and ffprobe are separately installed Windows tools.
 Use Python's standard library for paths, JSON, hashing, subprocesses, and worker
-coordination. No template engine, settings package, audio library, queue service,
-or dependency files are introduced in this documentation step.
+coordination. No template engine, settings package, audio library, or queue service
+is required. Upload parsing now uses python-multipart; HTTPX2 is test-only.
 
 ## Assumptions and deferred choices
 

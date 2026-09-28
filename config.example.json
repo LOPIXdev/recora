@@ -1,5 +1,9 @@
 {
   "data_root": "./data",
   "ffmpeg_path": "ffmpeg",
-  "ffprobe_path": "ffprobe"
+  "ffprobe_path": "ffprobe",
+  "max_audio_bytes": 1073741824,
+  "max_image_bytes": 20971520,
+  "max_images": 20,
+  "max_upload_bytes": 2147483648
 }
