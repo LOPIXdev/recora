@@ -36,10 +36,11 @@ egress allowlist is required; DNS and dashboard/download access also need to
 work. No inbound router or Windows firewall opening is needed. See
 [tunnel firewall requirements](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/).
 
-Authentication is the next step. A published application route makes the
-existing unauthenticated endpoints publicly reachable. Perform public checks
-with an empty/sample data root; keep real lectures local until authentication
-is configured. Creating a connector without publishing a route does not make
+Protect the whole hostname with [Cloudflare Access](CLOUDFLARE_ACCESS.md) before
+publishing its route. A route without Access makes Recora's unauthenticated
+endpoints public. Create the Access application/policy first, enable the
+connector's **Protect with Access** validation, then publish and verify with
+sample data. Creating a connector without publishing a route does not make
 Recora's hostname available yet.
 
 ## Responsibility boundary
@@ -116,6 +117,10 @@ and [tunnel tokens](https://developers.cloudflare.com/tunnel/reference/tunnel-to
 
 ## 4. Install the connector as a Windows service — user Administrator action
 
+This section describes the previously documented startup option. During the
+Access step, use an existing connector and the foreground Recora launcher;
+defer new service/autostart configuration and reboot checks.
+
 First check for an existing service:
 
 ```powershell
@@ -175,8 +180,10 @@ has not started. Test startup under the actual task account before relying on it
 ## 5. Publish the hostname — user DNS/route action
 
 Choose `<PUBLIC_HOSTNAME>`, such as `recora.example.com`, within your active
-Cloudflare domain. In the named tunnel's **Routes**, add a **Published
-application** route for that hostname. Set service type **HTTP**, service URL
+Cloudflare domain. First complete the whole-hostname policy and connector
+validation in [CLOUDFLARE_ACCESS.md](CLOUDFLARE_ACCESS.md). In the named tunnel's
+**Routes**, add a **Published application** route for that hostname. Set service
+type **HTTP**, service URL
 **http://127.0.0.1:8000**, and leave the optional path empty to route the whole
 application. If the UI splits type and URL, enter `127.0.0.1:8000` in its URL
 field. Do not configure origin TLS bypass or an HTTPS redirect at Recora.
@@ -225,22 +232,23 @@ resolver: `Resolve-DnsName -Name $publicHostname -Type A -Server 1.1.1.1`.
 
 ### C. Health reachable through HTTPS
 
-```powershell
-$remoteHealth = Invoke-WebRequest -UseBasicParsing -Uri "https://$publicHostname/health" -TimeoutSec 30
-$remotePayload = $remoteHealth.Content | ConvertFrom-Json
-if ($remoteHealth.StatusCode -ne 200 -or $remotePayload.status -ne 'ok' -or $remotePayload.app -ne 'recora') {
-    throw 'Public Recora health verification failed.'
-}
-'Public Recora health verified: HTTP 200, status=ok, app=recora'
-```
+In a browser, open `https://<PUBLIC_HOSTNAME>/`, complete Access login as the
+approved identity, then open `https://<PUBLIC_HOSTNAME>/health` in the same
+browser. Expect HTTP 200 and JSON `status: ok`, `app: recora`. An anonymous
+PowerShell request must instead receive Access login/denial; do not treat a
+login page's HTTP 200 as a healthy Recora response or bypass health protection.
 
 The hostname must have a valid public HTTPS certificate; do not skip certificate
-verification. Repeat `https://<PUBLIC_HOSTNAME>/health` in a browser on a phone
-using cellular data to verify an external client can reach it. Also check local
-`/ready` is still 200. Do not infer that large uploads or long processing requests
-are supported from a successful health check.
+verification. Repeat on cellular iPhone Safari with the approved login, and
+run the private-browser, unauthenticated-device and cookie-free checks in
+[the Access guide](CLOUDFLARE_ACCESS.md#exact-manual-verification-checklist).
+Also check local `/ready` is still 200. Do not infer that large uploads or long
+processing requests are supported from a successful health check.
 
 ### D. Windows restart
+
+Deferred until the separate Windows autostart step; do not perform it as part
+of Access setup.
 
 Reboot at a convenient time, then repeat A–C and the local `/ready` check.
 Confirm the origin task has one running instance and the tunnel keeps the same
@@ -296,7 +304,8 @@ In Administrator PowerShell, use `Stop-Service cloudflared`,
 `Start-Service cloudflared`, or `Restart-Service cloudflared` for the connector.
 Stop/restart Recora using its normal Windows procedure separately; drain active
 lecture operations first. Pause public access by stopping the connector or
-removing the published route while authentication work is pending.
+removing the published route while Access configuration needs repair. If the
+connector serves other applications, pause only Recora's published route.
 
 | Observation | Check next |
 | --- | --- |
@@ -316,5 +325,6 @@ rotates it. The default service credentials can appear in diagnostic exports, so
 redact before sharing. See
 [current run/log parameters](https://developers.cloudflare.com/tunnel/reference/run-parameters/).
 
-Stop here. Cloudflare Access, identity providers, login rules and Recora
-authentication are the next step and are not configured by this guide.
+Follow [CLOUDFLARE_ACCESS.md](CLOUDFLARE_ACCESS.md) for whole-hostname protection
+and login/denial verification. Dashboard changes remain manual user actions;
+no account configuration is performed by these guides.

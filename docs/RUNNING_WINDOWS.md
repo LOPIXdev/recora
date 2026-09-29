@@ -28,8 +28,9 @@ Normal mode uses one Uvicorn worker, no debug/autoreload, no access log, and no
 proxy-header trust. Default binding is **127.0.0.1:8000**. Open the
 [local upload page](http://127.0.0.1:8000/). Results and downloads retain the
 existing workflow. Keep this loopback binding for a local tunnel proxy.
-See [CLOUDFLARE_TUNNEL.md](CLOUDFLARE_TUNNEL.md) for the separate manual named
-tunnel setup and Windows startup checks. Authentication is a subsequent step.
+See [CLOUDFLARE_TUNNEL.md](CLOUDFLARE_TUNNEL.md) for manual named tunnel setup
+and [CLOUDFLARE_ACCESS.md](CLOUDFLARE_ACCESS.md) for whole-hostname access control
+and iPhone login/denial checks. Windows autostart is a separate step.
 
 ## Configuration and storage
 
@@ -89,6 +90,11 @@ Invoke-RestMethod http://127.0.0.1:8000/ready
   `status: not_ready` and boolean checks. No private paths appear in the response.
 - `/api/system/status`: existing HTTP 200 detailed, safe dependency diagnostics.
 
+These commands check loopback directly. Through the public tunnel hostname,
+Access protects health, readiness and diagnostics along with the rest of the
+app. Remote checks require an approved browser session; no public health bypass
+is needed. See [Access health handling](CLOUDFLARE_ACCESS.md#health-and-future-automation).
+
 Startup checks both tools with bounded version-check timeouts. Missing or broken
 FFmpeg/ffprobe does not crash the server: health, diagnostics and the UI remain
 reachable, readiness reports 503, and accepted originals remain retained if probing
@@ -129,4 +135,5 @@ CLI binding. Use the normal launcher for configured binding and rotating logs.
 Never use multiple workers: processing coordination is intentionally in-process.
 Tunnel preparation is documented separately in
 [CLOUDFLARE_TUNNEL.md](CLOUDFLARE_TUNNEL.md); keep the normal loopback runner as
-its origin. No authentication setup is included here.
+its origin. Edge authentication is documented in
+[CLOUDFLARE_ACCESS.md](CLOUDFLARE_ACCESS.md); no custom login is added to Recora.
