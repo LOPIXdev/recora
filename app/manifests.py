@@ -174,6 +174,8 @@ def render_manifest_md(manifest: dict) -> str:
             f"- Primary part: {_text(visual['primary_part_index'])}; Primary: {('yes' if visual['is_primary'] else 'no') if visual['is_primary'] is not None else 'unassigned'}; inclusion: {_text(visual['inclusion'])}",
             f"- Status: metadata={_text(visual['metadata_status'])}; alignment={_text(visual['alignment_status'])}; mapping={_text(visual['mapping_status'])}; time basis={_text(visual['time_basis'])}"])
         lines.extend(f"- Warning: {_text(warning)}" for warning in visual["warnings"])
+        if "package_filename" in visual:
+            lines.append(f"- Package file: {_text(visual['package_filename'])}")
         lines.append("")
 
     for part in manifest["parts"]:
@@ -182,8 +184,10 @@ def render_manifest_md(manifest: dict) -> str:
             f"- Global range: {_time(part['global_start_seconds'])}–{_time(part['global_end_seconds'])}",
             f"- Nominal range: {_time(part['nominal_start_seconds'])}–{_time(part['nominal_end_seconds'])}",
             f"- Duration (measured): {_time(part['duration_seconds'])}; timeline span: {_time(part['timeline_duration_seconds'])}",
-            f"- Overlap before: {_time(part['overlap_before_seconds'])}", f"- Overlap after: {_time(part['overlap_after_seconds'])}",
-            "", "### Visuals", ""])
+            f"- Overlap before: {_time(part['overlap_before_seconds'])}", f"- Overlap after: {_time(part['overlap_after_seconds'])}"])
+        if "package_audio_filename" in part:
+            lines.append(f"- Package audio: {_text(part['package_audio_filename'])}")
+        lines.extend(["", "### Visuals", ""])
         if not part["included_visuals"]:
             lines.extend(["None.", ""])
         for visual in part["included_visuals"]:

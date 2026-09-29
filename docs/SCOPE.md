@@ -14,6 +14,8 @@
   primary ownership and per-part local timestamps, including overlap context.
 - Generate versioned factual lecture and part-scoped JSON/Markdown manifests from
   current session metadata, including unassigned visual diagnostics.
+- Assemble verified per-part directories for manual ChatGPT upload, containing
+  that audio part, both manifests and byte-identical assigned visual copies.
 - Preserve the original audio bytes without modification or automatic deletion.
 - Inspect audio duration, streams, codec, and other technical properties using
   ffprobe/FFmpeg.
@@ -33,7 +35,7 @@
 
 - Transcription engines, transcripts, AI analysis, and any AI model calls.
 - ChatGPT/OpenAI API, Notion API, or other external service integrations.
-- Image conversion, OCR, image/package export, and automatic clock calibration.
+- Image conversion, OCR, ZIP/full-archive export, and automatic clock calibration.
 - Databases, Docker, authentication, accounts, and multi-user operation.
 - Cloud deployment, Cloudflare configuration, and remote access setup.
 - React, Vue, Angular, Next.js, or another SPA framework.
@@ -99,8 +101,8 @@ local durations, sizes, and verified per-part downloads. Step 3.1 now reads JPEG
 PNG, and HEIC/HEIF metadata into a separate per-image collection and displays
 capture times/sources/warnings. Original images are never re-encoded or modified.
 Missing capture times require manual timing; unknown timezones stay unknown.
-Photo/package export, automatic clock calibration, ZIP exports, and the broader pipeline
-remain deferred. The Step 3.1 setup-plan prompt authorizes this metadata-only
+At Step 3.1, photo/package export, automatic clock calibration, ZIP exports, and
+the broader pipeline remained deferred. Its setup-plan prompt authorizes this metadata-only
 extension of the earlier scope.
 
 Step 3.2 adds recording start-time confirmation/override in the lecture UI and
@@ -145,5 +147,11 @@ mapping. Measured part duration remains separate from timeline span. Unassigned
 visuals/warnings stay visible. JSON and Markdown share one factual object; no
 AI-derived content or transcription instructions are introduced. The action refuses
 stale/incomplete exports and stages complete manifest-only snapshots in generated
-storage. Sessions and media remain unchanged. Package assembly, media/image copy,
-ZIP/full-archive export and download UI are deferred to later steps.
+storage. Sessions and media remain unchanged. Step 4.2 adds deterministic package
+assembly through a separate local API action: exported audio-part bytes, assigned
+visual bytes and package-aware part manifests in an immutable generated run.
+Copies use accepted hashes; no re-encoding or hardlinks. Exact file membership and
+manifest references are checked before publication and reuse. Unassigned visuals
+remain diagnostics without package references; no unrelated media is copied.
+ZIP/full-archive export and download UI are deferred. There is no ChatGPT API,
+browser upload automation or cloud upload.

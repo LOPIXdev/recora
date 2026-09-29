@@ -4,7 +4,8 @@ Status: diagnostics, lecture uploads, the upload UI, Step 2.1 audio probing, and
 Step 2.2 opt-in normalization, Step 2.3 quiet detection/boundary planning, and
 Step 2.4 verified overlapping audio-part exports, Step 3.1 image metadata, and
 Step 3.2 explicit recording start time, Step 3.3 manual photo-clock correction,
-Step 3.4 global image timestamps, Step 3.5 visual-to-part mapping, and Step 4.1 manifests
+Step 3.4 global image timestamps, Step 3.5 visual-to-part mapping, Step 4.1 manifests,
+and Step 4.2 manual-upload package assembly
 are implemented.
 [SCOPE.md](SCOPE.md) defines the v1 responsibilities and invariants.
 
@@ -34,6 +35,7 @@ Keep these modules small and concrete:
 | `app/visual_timeline.py` | Implemented: pure adjusted capture minus confirmed start, master-range/status checks, chronological global image timing; no part assignment |
 | `app/visual_parts.py` | Implemented: pure nominal primary ownership, overlap inclusions and per-part local timestamps; no media/manifest writes |
 | `app/manifests.py` | Implemented: v1 factual JSON/Markdown projection, lecture/part scope, immutable manifest-only snapshots |
+| `app/packages.py` | Implemented: deterministic part packages, verified byte copies, exact membership and immutable complete-set publication |
 
 The UI uploads files, displays progress/errors, and lists verified part downloads.
 Routes resolve server-generated lecture/run/part IDs; they never accept arbitrary
@@ -110,6 +112,14 @@ Recora/
                 manifest.json     implemented: selected part, package-relative local times
                 manifest.md       implemented: selected part readable view
             pending_<id>/         unpublished staging if a manifest write fails
+          <package_id>/
+            chatgpt_packages/
+              part_01/
+                audio.m4a         implemented: byte copy of this exported part (.mp3 when applicable)
+                manifest.json     implemented: v1 part scope plus package filenames/hashes
+                manifest.md       implemented: same facts in readable form
+                visuals/          implemented: assigned original visual byte copies only; may be empty
+          packages_pending_<id>/  unpublished if package assembly fails
 ```
 
 Lecture and run IDs are server-generated unique identifiers. Deterministic storage

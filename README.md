@@ -20,8 +20,9 @@ An explicit recording start wall-clock time can be confirmed or corrected in the
 lecture UI, alongside a manual photo-clock correction in seconds. Image timestamps
 are computed on the master audio timeline and assigned to current exported audio
 parts with explicit primary ownership and local times. Step 4.1 generates versioned
-lecture and part-scoped JSON/Markdown manifests. Image/package export,
-automatic clock calibration, OCR, and ZIP exports remain deferred.
+lecture and part-scoped JSON/Markdown manifests. Step 4.2 assembles byte-verified
+part directories for manual ChatGPT upload. Automatic clock calibration, OCR,
+ZIP/full-archive exports and package download UI remain deferred.
 
 ## Run on Windows
 
@@ -829,6 +830,71 @@ Tests cover no images, multiple/overlapping/unaligned visuals, deterministic
 serialization/snapshot reuse, exact session timestamps, JSON/Markdown agreement,
 both scopes, partial publication/storage failures, stale export refusal, and
 unchanged sessions, originals, and generated audio files.
+
+## Step 4.2 — Per-part manual-upload packages
+
+After verified audio-part export, explicitly assemble packages from the current
+session using the local API (also exposed in `/docs`):
+
+```powershell
+$lectureId = '<existing lecture_id>'
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/lectures/$lectureId/assemble-packages"
+```
+
+The response returns `package_id`, `directory`, ordered `parts` paths, and
+`copy_method: byte_copy`. Paths are relative to the lecture directory. Each package
+set belongs to a separate immutable generated run, preserving earlier completed
+exports and manifests:
+
+```text
+generated/<package_id>/chatgpt_packages/
+  part_01/
+    audio.m4a
+    manifest.json
+    manifest.md
+    visuals/
+      V001_00h04m00s_normal.jpg
+      V002_00h25m02s_overlap.jpg
+  part_02/
+    audio.m4a
+    manifest.json
+    manifest.md
+    visuals/
+      V002_00h25m02s_overlap.jpg
+  part_03/
+    audio.m4a
+    manifest.json
+    manifest.md
+    visuals/
+```
+
+The audio is exactly that part's exported bytes (`audio.mp3` for an MP3 part),
+never an extra master/original audio file. Assigned originals are copied without
+image decoding or re-encoding. Copies are used instead of hardlinks so editing or
+moving a package cannot mutate the original through a shared filesystem inode,
+and the package remains portable to another filesystem. The tradeoff is disk use.
+
+Visual names use lecture-wide chronological numbering and the global timestamp;
+the original upload name and stored source name remain in the manifest. The same
+overlap visual has the same filename in both packages, with existing primary and
+overlap-context labels and the correct different local times. No unrelated or
+unaligned visual is copied. Empty `visuals/` directories are valid. Unassigned
+visuals remain clearly labeled lecture-wide diagnostics without package references.
+
+Part-scoped JSON/Markdown retain the Step 4.1 contract plus optional package paths
+and hashes documented in [MANIFEST_SCHEMA.md](docs/MANIFEST_SCHEMA.md). Both
+formats come from the same object. Package media is checked against accepted
+upload/export SHA-256 values before and after copying, and the exact set of files
+and directories is verified. Missing/empty/altered media, mismatched saved export
+metadata, and extra package visuals are refused. Identical packages are checked
+and reused without writes; changed facts produce a new complete package set.
+Publication occurs only after all parts pass verification. Failed attempts stay
+in unpublished `generated/packages_pending_<id>/` folders; no partial set is
+reported as ready. Session metadata, originals, source audio exports and existing
+manifest snapshots remain unchanged.
+
+This step creates local directories only. It adds no ChatGPT API calls, browser
+upload automation, cloud upload, ZIPs or archives.
 
 ## Tests
 

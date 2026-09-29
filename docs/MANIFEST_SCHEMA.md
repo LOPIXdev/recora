@@ -3,7 +3,8 @@
 Step 4.1 generates factual lecture and part-scoped `manifest.json` / `manifest.md`.
 There is no lecture-content inference, AI output, transcription instruction, image
 binary, media copy, package assembly, or ZIP generation. Markdown is rendered from
-the same object serialized to JSON. The complete synthetic small example is in
+the same object serialized to JSON. Step 4.2 adds optional package-relative fields
+described below without altering the Step 4.1 manifest outputs. The complete synthetic small example is in
 [examples/manifest.json](examples/manifest.json) and
 [examples/manifest.md](examples/manifest.md); its illustrative facts are test data.
 
@@ -153,3 +154,35 @@ snapshot and preserve earlier ones. The session and every original/processed/aud
 export file remain untouched. Generation trusts established verified session
 metadata; it does not decode or newly verify media bytes, and does not claim that
 packages have been assembled or every referenced media file has been copied.
+
+## Step 4.2 package manifest additions
+
+Package assembly uses the same v1 part-scoped contract. All Step 4.1 fields,
+including source filenames, IDs, global/local times and ownership, are retained.
+The following optional fields are added only to manifests inside packages:
+
+| Field | Meaning |
+| --- | --- |
+| Top-level `package_layout_version` | integer `1`; identifies the byte-copy package layout |
+| Part `package_audio_filename` | package-relative leaf `audio.m4a` or `audio.mp3`; copied from this exported part only |
+| Part `package_audio_sha256` | accepted export's SHA-256, verified against source and packaged audio |
+| Included visual `package_filename` | package-relative `visuals/VNNN_<global-time>_<safe-stored-name>.<ext>` |
+| Included visual `package_sha256` | accepted upload's SHA-256, verified against original and packaged visual |
+
+The Markdown renderer shows `Package audio` and `Package file` when these optional
+fields exist. Existing `audio_filename` and `stored_filename` are provenance,
+while `package_*filename` fields are the actual package file references. Every
+package reference is verified to exist, be non-empty and match its recorded hash.
+The exact directory/file set is checked, including rejection of unrelated visuals.
+
+Visual numbering is one-based and lecture-wide in chronological mapping order,
+with stable ties; the same overlap visual has the same package filename in every
+covering part. `visual_id` is unchanged. Names use the established global display
+time (`00:12:34` becomes `00h12m34s`; fractional seconds are retained), and the safe
+stored original name. The upload's original display name remains `original_filename`.
+The existing filename sanitizer normalizes the extension to lowercase; media
+bytes and format are unchanged. The number prefix prevents name collisions.
+
+Unassigned visuals remain lecture-wide diagnostics with no `package_filename`;
+they are explicitly not package references and their media is not copied.
+Part/global/local and overlap semantics remain identical to Step 3.5/4.1.

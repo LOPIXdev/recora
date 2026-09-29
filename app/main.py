@@ -20,6 +20,7 @@ from app.storage import save_audio_start_time, save_visual_clock_offset
 from app.clock_offset import MAX_OFFSET_SECONDS
 from app.manifests import generate_manifests
 from app.storage import START_METADATA_LOCK
+from app.packages import assemble_packages
 
 
 class AudioStartTimeUpdate(BaseModel):
@@ -236,6 +237,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return generate_manifests(current_settings, read_session(current_settings, lecture_id))
         except OSError as exc:
             raise UploadError(503, "Manifest files could not be published. Check local storage.") from exc
+        finally:
+            lock.release()
+
+    @application.post("/api/lectures/{lecture_id}/assemble-packages")
+    def packages(lecture_id: str):
+        lock = application.state.processing_lock
+        if not lock.acquire(blocking=False):
+            raise UploadError(409, "Another processing request is active. Assemble packages when it finishes.")
+        try:
+            with START_METADATA_LOCK:
+                current_settings = application.state.settings
+                return assemble_packages(current_settings, read_session(current_settings, lecture_id))
+        except OSError as exc:
+            raise UploadError(503, "Packages could not be published. Check local storage; sources retained.") from exc
         finally:
             lock.release()
 
