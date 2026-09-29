@@ -18,8 +18,9 @@ opt-in conservative normalization, quiet-region detection, segmentation planning
 verified overlapping audio-part exports, and metadata retrieval/downloads.
 An explicit recording start wall-clock time can be confirmed or corrected in the
 lecture UI, alongside a manual photo-clock correction in seconds. Image timestamps
-are computed on the master audio timeline. Image-to-part assignment, automatic
-clock calibration, OCR, and ZIP exports remain deferred.
+are computed on the master audio timeline and assigned to current exported audio
+parts with explicit primary ownership and local times. Image/package export,
+automatic clock calibration, OCR, and ZIP exports remain deferred.
 
 ## Run on Windows
 
@@ -716,6 +717,74 @@ partial success and stable sorting, +3 correction, date/offset rollover, mixed a
 different known zones, local-clock assumptions, subseconds, missing duration,
 edit-driven recalculation, stale-session reads, persisted round trips, and unchanged
 media bytes/mtime. No new dependency, part ownership, image export, OCR, or AI is added.
+
+## Step 3.5: images in exported audio parts
+
+After successful audio-part export, **Images in audio parts** shows Image, Global,
+Primary Part, Part-local, and Notes. The collection is returned through the existing
+lecture/upload/action responses as `visual_part_mapping`; no additional action or
+endpoint is needed. Start/clock changes recalculate it, and processing/replanning
+clears stale assignments until matching completed parts exist.
+
+The primary part owns the image's nominal interval `[start, end)`. At an exact
+internal boundary the next part owns it. The final endpoint belongs to the last
+part. Images are also included in **every covering exported range** to preserve
+overlap context. Each inclusion has its own local time and is_primary flag:
+
+```text
+local_seconds = unchanged global_seconds - part.global_start_seconds
+```
+
+Example with nominal parts `[0,1500)`, `[1500,3000)`, `[3000,3660]` and five-second
+overlap:
+
+| Global | Primary | Included part/local times | Notes |
+| --- | --- | --- | --- |
+| 00:04:00 | 1 | Part 1: 00:04:00 | Normal |
+| 00:31:16 | 2 | Part 2: 00:06:16 | Normal |
+| 00:25:00 | 2 | Part 1: 00:25:00; Part 2: 00:00:00 | Boundary; overlap context |
+| 00:25:02 | 2 | Part 1: 00:25:02; Part 2: 00:00:02 | Overlap context |
+| 00:25:05 | 2 | Part 2: 00:00:05 | Earlier overlap ends |
+
+Exported ranges are half-open at internal ends. Ranges capped at the full source
+end include that endpoint, matching the global timeline's endpoint convention.
+Zero overlap at a boundary includes only the following part. A very short final
+remainder may have end-capped context inclusion in the earlier part as well.
+
+Example row (selected fields):
+
+```json
+{
+  "global_seconds": 1502,
+  "global_time": "00:25:02",
+  "status": "mapped",
+  "alignment_status": "aligned",
+  "primary_part_index": 2,
+  "included_in_parts": [
+    {"part_index": 1, "local_seconds": 1502, "local_time": "00:25:02", "is_primary": false},
+    {"part_index": 2, "local_seconds": 2, "local_time": "00:00:02", "is_primary": true}
+  ]
+}
+```
+
+The mapping preserves raw/adjusted capture times and global values. Unaligned
+images remain unassigned. Missing, incomplete, stale, or invalid export metadata
+produces explicit unassigned status/notes; current verified nominal/global ranges
+are required. An aligned timestamp outside exported coverage remains not_covered,
+without clamping to a part. Valid images still map when another image is unaligned.
+Collection metadata records export/plan IDs, global calculation inputs, mapped_count,
+status/error, and the deterministic ownership policy.
+
+Results are persisted only in session JSON. Original audio/images, raw EXIF,
+approved plans, generated audio files, and existing export-run JSON remain unchanged.
+GET rebuilds old or stale mapping views without writing. No new dependency,
+manifest implementation, photo/package export, copying, or re-encoding is added.
+
+Tests cover Part 1/2 interiors, exact/near boundaries, overlap/exclusive ends,
+zero/final second/final endpoint, short/capped endings, unaligned images,
+deterministic ownership/arithmetic, malformed/stale/incomplete export refusal,
+edit-driven recalculation, JSON round trips, old-session reads, and unchanged
+original/generated file bytes and modification times.
 
 ## Tests
 

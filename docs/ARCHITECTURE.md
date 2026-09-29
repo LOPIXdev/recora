@@ -4,7 +4,7 @@ Status: diagnostics, lecture uploads, the upload UI, Step 2.1 audio probing, and
 Step 2.2 opt-in normalization, Step 2.3 quiet detection/boundary planning, and
 Step 2.4 verified overlapping audio-part exports, Step 3.1 image metadata, and
 Step 3.2 explicit recording start time, Step 3.3 manual photo-clock correction,
-and Step 3.4 global image timestamps
+Step 3.4 global image timestamps and Step 3.5 visual-to-part mapping
 are implemented.
 [SCOPE.md](SCOPE.md) defines the v1 responsibilities and invariants.
 
@@ -32,6 +32,7 @@ Keep these modules small and concrete:
 | `app/start_time.py` | Implemented: separate recording wall-clock state, untrusted media candidates, manual confirmation/override/history |
 | `app/clock_offset.py` | Implemented: pure additive photo-clock correction; separate raw/adjusted wall times, no audio mapping |
 | `app/visual_timeline.py` | Implemented: pure adjusted capture minus confirmed start, master-range/status checks, chronological global image timing; no part assignment |
+| `app/visual_parts.py` | Implemented: pure nominal primary ownership, overlap inclusions and per-part local timestamps; no media/manifest writes |
 
 The UI uploads files, displays progress/errors, and lists verified part downloads.
 Routes resolve server-generated lecture/run/part IDs; they never accept arbitrary
@@ -264,6 +265,53 @@ fresh derived timelines. GET computes a fresh view for old/stale sessions withou
 writing. This replaces future-only invalidation with deterministic recalculation
 for global timing, while part assignment remains deferred. No media I/O, audio
 processing, generic jobs, or new endpoint/dependency is needed.
+
+### Visual-to-part mapping (Step 3.5)
+
+Session `visual_part_mapping` is separate from visual_timeline, raw image_metadata,
+and image_clock_corrections. It rebuilds current global timing first and copies
+each visual's raw/adjusted time, global_seconds/global_time, and alignment status
+without modifying global values. Each row adds mapping status, primary_part_index,
+included_in_parts (part_index, local_seconds, local_time, is_primary), and notes.
+`local_seconds = global_seconds - part.global_start_seconds`; display shares
+Step 3.4's HH:MM:SS/fraction precision. Rows retain the global timeline ordering.
+
+Primary ownership is nominal `[start, end)`, with the final nominal interval
+including the master endpoint. Thus an exact internal boundary belongs to the
+following part, never the earlier one. Inclusion uses every covering exported
+`[global_start, global_end)` range; ranges ending at the full source endpoint
+include that endpoint consistently with Step 3.4. This includes an earlier part
+whose overlap is capped by the end of a very short final remainder. At the
+exclusive overlap end, the earlier part no longer includes the image. A zero
+overlap boundary has only the following part. No epsilon, clamping, or reassignment
+changes a timestamp. Multiple inclusions always carry exactly one is_primary.
+Future packaging may use these inclusion records for context; no package is
+created or image copied in this step.
+
+Only complete successful audio_exports matching the current successful source/
+processing run and segmentation plan can supply ranges. Export run IDs, source
+identity/duration, total duration, coverage/integrity flags, per-part verification,
+part ordering/count, and nominal/global/overlap fields are checked. Existing
+export_ranges validates the approved plan and expected extended ranges; mapping
+rejects geometry that differs. Measured encoded durations/codec padding do not
+change local arithmetic or ownership. This is a metadata-derived mapping; existing
+download routes still perform their own file integrity checks.
+
+Collection status is ready, missing_exports, unavailable_exports, stale_exports,
+or invalid_exports. Unaligned images have no ownership or inclusions, with their
+alignment status retained. Aligned images lacking valid current parts carry the
+collection's explicit failure status. A valid global time not covered by exported
+ranges has not_covered, with no silent clamp (including small original/processed
+endpoint differences). Nonfinite global values are invalid_global_time. Partial
+image failures never prevent valid mapped rows.
+
+Inputs record the global calculation revisions/duration and export/plan run IDs.
+Uploads, probe publication, start/clock edits, processing, planning, and export
+status changes persist fresh derived mappings alongside session JSON. Restart
+interruption therefore removes active mappings too. GET rebuilds old/stale views
+without writing; old completed audio runs and files remain unchanged. UI refreshes
+after edits and audio actions. No new endpoint/dependency, generic manifest,
+image packaging, or media-processing change is introduced.
 
 ### Audio processing workflow
 

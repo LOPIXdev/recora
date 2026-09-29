@@ -163,8 +163,8 @@ class SessionWriter:
         }
         from app.start_time import initial_start_time
         session["audio_start_time"] = initial_start_time(session)
-        from app.visual_timeline import with_visual_timeline
-        session = with_visual_timeline(session)
+        from app.visual_parts import with_visual_part_mapping
+        session = with_visual_part_mapping(session)
         pending = safe_path(self.root, "lectures", self.lecture_id, "session.pending.json")
         final = safe_path(self.root, "lectures", self.lecture_id, "session.json")
         with pending.open("x", encoding="utf-8") as stream:
@@ -209,8 +209,8 @@ def read_session(settings: Settings, lecture_id: str) -> dict:
         # Add a view for older sessions, without writing during a GET request.
         from app.start_time import initial_start_time
         session["audio_start_time"] = initial_start_time(session)
-    from app.visual_timeline import with_visual_timeline
-    return with_visual_timeline(session)
+    from app.visual_parts import with_visual_part_mapping
+    return with_visual_part_mapping(session)
 
 
 def save_probe(settings: Settings, session: dict, probe: dict) -> dict:
@@ -228,8 +228,8 @@ def _save_probe(settings: Settings, session: dict, probe: dict) -> dict:
                "errors": [] if probe["success"] else [probe["error"]]}
     from app.start_time import with_candidates
     updated["audio_start_time"] = with_candidates(updated)
-    from app.visual_timeline import with_visual_timeline
-    updated = with_visual_timeline(updated)
+    from app.visual_parts import with_visual_part_mapping
+    updated = with_visual_part_mapping(updated)
     pending = safe_path(settings.data_root, "lectures", session["lecture_id"], "probe.pending.json")
     final = safe_path(settings.data_root, "lectures", session["lecture_id"], "session.json")
     with pending.open("x", encoding="utf-8") as stream:
@@ -249,8 +249,8 @@ def save_audio_start_time(settings: Settings, lecture_id: str, time_value: str |
         updated = {**session, "audio_start_time": result}
         if session["audio_start_time"] == result:
             return updated
-        from app.visual_timeline import with_visual_timeline
-        updated = with_visual_timeline(updated)
+        from app.visual_parts import with_visual_part_mapping
+        updated = with_visual_part_mapping(updated)
         pending = safe_path(settings.data_root, "lectures", lecture_id, "start-time.pending.json")
         final = safe_path(settings.data_root, "lectures", lecture_id, "session.json")
         with pending.open("x", encoding="utf-8") as stream:
@@ -266,8 +266,8 @@ def save_visual_clock_offset(settings: Settings, lecture_id: str, seconds: int) 
     with START_METADATA_LOCK:
         session = read_session(settings, lecture_id)
         updated = user_clock_correction(session, seconds)
-        from app.visual_timeline import with_visual_timeline
-        updated = with_visual_timeline(updated)
+        from app.visual_parts import with_visual_part_mapping
+        updated = with_visual_part_mapping(updated)
         if updated == session:
             return updated
         pending = safe_path(settings.data_root, "lectures", lecture_id, "clock-offset.pending.json")
@@ -286,6 +286,8 @@ def save_processing(settings: Settings, session: dict, processing: dict) -> dict
                    "processed" if processing.get("success") else "processing_failed",
                "errors": [] if processing.get("success") or processing["status"] == "running"
                    else [processing["error"]]}
+    from app.visual_parts import with_visual_part_mapping
+    updated = with_visual_part_mapping(updated)
     pending = safe_path(settings.data_root, "lectures", session["lecture_id"], "processing.pending.json")
     final = safe_path(settings.data_root, "lectures", session["lecture_id"], "session.json")
     with pending.open("x", encoding="utf-8") as stream:
@@ -298,6 +300,8 @@ def save_processing(settings: Settings, session: dict, processing: dict) -> dict
 def save_segmentation(settings: Settings, session: dict, analysis: dict) -> dict:
     # Keep probe, normalization decisions, and their downloads independent.
     updated = {**session, "audio_segmentation": analysis}
+    from app.visual_parts import with_visual_part_mapping
+    updated = with_visual_part_mapping(updated)
     pending = safe_path(settings.data_root, "lectures", session["lecture_id"], "segmentation.pending.json")
     final = safe_path(settings.data_root, "lectures", session["lecture_id"], "session.json")
     with pending.open("x", encoding="utf-8") as stream:
@@ -309,6 +313,8 @@ def save_segmentation(settings: Settings, session: dict, analysis: dict) -> dict
 
 def save_exports(settings: Settings, session: dict, exports: dict) -> dict:
     updated = {**session, "audio_exports": exports}
+    from app.visual_parts import with_visual_part_mapping
+    updated = with_visual_part_mapping(updated)
     pending = safe_path(settings.data_root, "lectures", session["lecture_id"], "exports.pending.json")
     final = safe_path(settings.data_root, "lectures", session["lecture_id"], "session.json")
     with pending.open("x", encoding="utf-8") as stream:

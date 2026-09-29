@@ -136,7 +136,7 @@ class ClockOffsetTests(unittest.TestCase):
         paths = [root / "original/audio/lecture.wav", root / "original/images/board.jpg", derived]
         before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in paths}
         saved = self.update(session, 3).json()
-        changed = {"visual_clock_offset_seconds", "clock_offset_source", "visual_clock_offset_revision", "image_clock_corrections", "visual_timeline"}
+        changed = {"visual_clock_offset_seconds", "clock_offset_source", "visual_clock_offset_revision", "image_clock_corrections", "visual_timeline", "visual_part_mapping"}
         self.assertEqual({key: value for key, value in saved.items() if key not in changed},
                          {key: value for key, value in session.items() if key not in changed})
         for path in paths:

@@ -10,6 +10,8 @@
   timestamps without changing EXIF or originals.
 - Compute image timestamps on the original master audio timeline using confirmed
   recording start, with explicit range/ambiguity status and chronological preview.
+- Assign aligned images to current completed audio parts with explicit nominal
+  primary ownership and per-part local timestamps, including overlap context.
 - Preserve the original audio bytes without modification or automatic deletion.
 - Inspect audio duration, streams, codec, and other technical properties using
   ffprobe/FFmpeg.
@@ -29,7 +31,7 @@
 
 - Transcription engines, transcripts, AI analysis, and any AI model calls.
 - ChatGPT/OpenAI API, Notion API, or other external service integrations.
-- Image conversion, OCR, photo-to-part assignment, and automatic clock calibration.
+- Image conversion, OCR, image/package export, and automatic clock calibration.
 - Databases, Docker, authentication, accounts, and multi-user operation.
 - Cloud deployment, Cloudflare configuration, and remote access setup.
 - React, Vue, Angular, Next.js, or another SPA framework.
@@ -95,7 +97,7 @@ local durations, sizes, and verified per-part downloads. Step 3.1 now reads JPEG
 PNG, and HEIC/HEIF metadata into a separate per-image collection and displays
 capture times/sources/warnings. Original images are never re-encoded or modified.
 Missing capture times require manual timing; unknown timezones stay unknown.
-Photo-to-part mapping, automatic clock calibration, ZIP exports, and the broader pipeline
+Photo/package export, automatic clock calibration, ZIP exports, and the broader pipeline
 remain deferred. The Step 3.1 setup-plan prompt authorizes this metadata-only
 extension of the earlier scope.
 
@@ -123,3 +125,11 @@ instants; two unknown-zone local times use an explicit same-clock-basis assumpti
 mixed known/unknown zones are ambiguous. Missing original duration cannot yield
 an aligned result. Timeline values recalculate from current inputs on edits/reads.
 No part assignment or media modification is implemented.
+
+Step 3.5 adds separate visual_part_mapping records. Primary ownership uses nominal
+half-open intervals, with internal boundaries belonging to the next part and the
+final endpoint belonging to the last part. All covering exported ranges receive
+an inclusion record for overlap context, with local time = global time - exported
+start. Global values remain unchanged. Unaligned images and unavailable/stale/
+invalid exports stay explicitly unassigned. Only session metadata/UI changes;
+no photo package, manifest, media copy, or export-run file is produced or edited.

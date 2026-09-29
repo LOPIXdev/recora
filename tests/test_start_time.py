@@ -162,7 +162,7 @@ class StartTimeTests(unittest.TestCase):
         response = self.update(session, {"time": "10:01:07", "timezone_offset": "+03:00"})
         self.assertEqual(response.status_code, 200)
         saved = response.json()
-        changed = {"audio_start_time", "visual_timeline"}
+        changed = {"audio_start_time", "visual_timeline", "visual_part_mapping"}
         self.assertEqual({key: value for key, value in saved.items() if key not in changed},
                          {key: value for key, value in session.items() if key not in changed})
         self.assertEqual((original.read_bytes(), original.stat().st_mtime_ns), before)

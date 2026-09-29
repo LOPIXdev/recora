@@ -110,6 +110,7 @@
     showStartTime(session);
     showClockOffset(session);
     showVisualTimeline(session);
+    showVisualParts(session);
     normalizeButton.disabled = !(probe && probe.success);
     document.getElementById("lecture-status").href = `/api/lectures/${encodeURIComponent(session.lecture_id)}`;
     document.getElementById("preview-link").href = `/?lecture=${encodeURIComponent(session.lecture_id)}`;
@@ -167,6 +168,31 @@
     }
   }
 
+  function showVisualParts(session) {
+    const mapping = session.visual_part_mapping;
+    const rows = mapping && Array.isArray(mapping.visuals) ? mapping.visuals : [];
+    const body = document.getElementById("visual-parts-rows");
+    body.replaceChildren();
+    document.getElementById("visual-parts-table").hidden = !rows.length;
+    document.getElementById("visual-parts-status").textContent = !mapping
+      ? "Part mapping unavailable."
+      : mapping.status === "ready" ? `${mapping.mapped_count} images mapped to exported parts`
+        : mapping.error || "Export the current audio parts to map images.";
+    for (const visual of rows) {
+      const row = document.createElement("tr");
+      const local = (visual.included_in_parts || []).map((part) =>
+        `Part ${part.part_index}: ${part.local_time}${part.is_primary ? " (primary)" : " (overlap context)"}`).join(" · ");
+      for (const value of [visual.filename, visual.global_time || "Unavailable",
+        visual.primary_part_index == null ? "Unassigned" : String(visual.primary_part_index), local || "Unavailable",
+        [visual.status, ...(visual.notes || []), ...(visual.warnings || [])].join(" · ")]) {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        row.appendChild(cell);
+      }
+      body.appendChild(row);
+    }
+  }
+
   function showStartTime(session) {
     const state = session.audio_start_time || {};
     const local = state.local_datetime;
@@ -214,6 +240,7 @@
       showClockOffset(session);
       showImages(session);
       showVisualTimeline(session);
+      showVisualParts(session);
     } catch (failure) {
       clockStatus.textContent = failure.message || "Clock correction could not be saved. Check lecture status before retrying.";
     } finally {
@@ -250,6 +277,7 @@
       if (!response.ok) throw new Error(typeof session.detail === "string" ? session.detail : "Invalid recording start. Check the time, date, and UTC offset.");
       showStartTime(session);
       showVisualTimeline(session);
+      showVisualParts(session);
     } catch (failure) {
       startStatus.textContent = failure.message || "Recording start could not be saved. Check lecture status before retrying.";
     } finally {
@@ -391,6 +419,7 @@
       const session = await response.json();
       if (!response.ok) throw new Error(typeof session.detail === "string" ? session.detail : "Export request failed.");
       showExports(session);
+      showVisualParts(session);
     } catch (failure) {
       exportStatus.textContent = `${failure.message || "Connection lost."} Check lecture status before retrying. Source audio retained.`;
     } finally {
@@ -410,6 +439,7 @@
       if (!response.ok) throw new Error(typeof session.detail === "string" ? session.detail : "Planning request failed.");
       showSegmentation(session);
       showExports(session);
+      showVisualParts(session);
     } catch (failure) {
       segmentationMessage.textContent = `${failure.message || "Connection lost."} Check lecture status before retrying. Audio retained.`;
     } finally {
@@ -431,6 +461,7 @@
       showProcessing(session);
       showSegmentation(session);
       showExports(session);
+      showVisualParts(session);
     } catch (failure) {
       processingMessage.textContent = `${failure.message || "Connection lost."} Check lecture status before retrying. Originals retained.`;
     } finally {

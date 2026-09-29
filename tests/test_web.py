@@ -37,6 +37,10 @@ class WebTests(unittest.TestCase):
         self.assertIn('id="visual-timeline-table"', response.text)
         self.assertIn('id="visual-timeline-rows"', response.text)
         self.assertIn("Global audio time", response.text)
+        self.assertIn('id="visual-parts-table"', response.text)
+        self.assertIn('id="visual-parts-rows"', response.text)
+        self.assertIn("Primary Part", response.text)
+        self.assertIn("Part-local", response.text)
         for path, mime in (("/static/styles.css", "text/css"), ("/static/app.js", "javascript")):
             asset = self.client.get(path)
             self.assertEqual(asset.status_code, 200)
