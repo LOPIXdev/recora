@@ -2,7 +2,8 @@
 
 Status: diagnostics, lecture uploads, the upload UI, Step 2.1 audio probing, and
 Step 2.2 opt-in normalization, Step 2.3 quiet detection/boundary planning, and
-Step 2.4 verified overlapping audio-part exports and Step 3.1 image metadata are implemented.
+Step 2.4 verified overlapping audio-part exports, Step 3.1 image metadata, and
+Step 3.2 explicit recording start time are implemented.
 [SCOPE.md](SCOPE.md) defines the v1 responsibilities and invariants.
 
 ## Runtime and module boundaries
@@ -26,6 +27,7 @@ Keep these modules small and concrete:
 | `app/segmentation.py` | Implemented: pure nominal boundary planning and export ranges; no filesystem or subprocess work |
 | `app/exports.py` | Implemented: saved-plan/source validation, sample cuts, AAC exports, verification and downloads |
 | `app/images.py` | Implemented: read-only JPEG/PNG/HEIF metadata, capture timestamp normalization, per-image diagnostics |
+| `app/start_time.py` | Implemented: separate recording wall-clock state, untrusted media candidates, manual confirmation/override/history |
 
 The UI uploads files, displays progress/errors, and lists verified part downloads.
 Routes resolve server-generated lecture/run/part IDs; they never accept arbitrary
@@ -150,7 +152,40 @@ only then as a UTC filesystem fallback diagnostic, never promoted to capture tim
 multipart uploads do not preserve the source file's mtime. No clock correction,
 audio matching, OCR, or image/package export occurs here.
 
-### Audio workflow
+### Recording start wall-clock time (Step 3.2)
+
+The additive `session.audio_start_time` object keeps effective `local_datetime`,
+`aware_datetime`, explicit `timezone_offset`/`timezone_known`, `source`, `status`,
+`confidence`, `date_source`, `updated_at`, `revision`, and a bounded 20-edit history.
+Statuses are `unknown`, `metadata_candidate`, `user_confirmed`, and reserved
+`estimated`; future derived estimates must carry `source: derived_estimate` and
+`confidence: estimated`, distinct from confirmation. No estimation occurs here.
+Unknown/candidate states have null effective datetimes. Both container and selected
+audio-stream creation timestamps are informational `metadata_candidates`, each
+with raw source/value, parsed time/offset if valid, status, and warning. A UTC
+candidate remains UTC as recorded, never converted to the server/browser zone.
+The raw `audio_probe.media_metadata.creation_time` remains unchanged and untrusted.
+
+`PATCH /api/lectures/{lecture_id}/audio-start-time` accepts strict JSON:
+`time: HH:MM[:SS]`, optional `date: YYYY-MM-DD`, optional `timezone_offset: ±HH:MM`.
+An omitted/null date uses lecture_date; supplying another date is explicit user
+choice and never changes lecture_date. Seconds default to zero for minute-only
+entry. An omitted/null offset stays unknown, even if media metadata has an offset.
+`time: null` explicitly clears the effective value and returns to candidate/unknown
+status, preserving candidates and history. Invalid fields, calendar dates, times,
+offsets, or extra properties return 422 without writing. Updates touch session.json
+only; no tools, original media, plans, processing results, or export files change.
+
+The existing processing lock rejects edits during audio actions (409), preventing
+stale writes. A small storage lock serializes these edits with upload probe
+publication; a late probe reads the latest session and enriches candidates without
+discarding confirmed values. Repeated identical confirmations are no-ops. Older
+sessions receive a nonwriting default view on GET; first effective edit persists
+the field. Every effective change increments revision; future visual alignment
+must compare its saved input revision before reuse. No alignment output or generic
+invalidation/recalculation system is created here.
+
+### Audio processing
 
 1. Stream uploads into controlled staging storage with size limits. Reject unsafe
    filenames and unsupported media, probe the audio, then finalize the original

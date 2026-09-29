@@ -16,7 +16,8 @@ The current implementation provides a small mobile-first lecture upload page,
 health/environment diagnostics, secure session uploads, read-only audio probing,
 opt-in conservative normalization, quiet-region detection, segmentation planning,
 verified overlapping audio-part exports, and metadata retrieval/downloads.
-Image timing alignment, clock correction, OCR, and ZIP exports remain deferred.
+An explicit recording start wall-clock time can be confirmed or corrected in the
+lecture UI. Image timing alignment, clock correction, OCR, and ZIP exports remain deferred.
 
 ## Run on Windows
 
@@ -538,6 +539,71 @@ HEIC/HEIF metadata without pixel decoding, corrupt files, stored-name collisions
 API persistence, and unchanged original bytes/hashes/mtime. These do not substitute
 for testing device-specific metadata: upload 3–5 real iPhone photos and compare
 their capture times against Photos, including timezone-unknown cases.
+
+## Step 3.2: recording start time
+
+After upload, enter **Audio start time** in the lecture card and choose **Confirm
+recording start**. A time such as `10:01:07` uses the lecture's date by default.
+Enable **Choose a different recording date** only when the recording actually
+started on another date. The optional UTC offset accepts explicit values such as
+`+03:00`; leave it blank if unknown. The server never borrows the offset from
+media metadata or the computer's timezone. Confirmed values reload with the lecture
+preview. **Clear recording start** removes the effective time without deleting
+its history or informational candidates.
+
+ffprobe container/stream creation times appear as candidates, labeled as recorded
+and unverified. A candidate never establishes an effective recording start, even
+when its timestamp parses successfully. Invalid candidates retain the raw value
+and a warning. The raw audio probe data stays unchanged.
+
+Session `audio_start_time` distinguishes:
+
+| Status | Meaning | Effective datetime |
+| --- | --- | --- |
+| `unknown` | No recording start or media candidate | null |
+| `metadata_candidate` | Media creation metadata available but unconfirmed | null |
+| `user_confirmed` | User supplied the recording start | explicit local value, aware value only with explicit offset |
+| `estimated` | Reserved for a future derived estimate, with `source: derived_estimate` | separate from confirmed values; no estimate is generated now |
+
+Update through `PATCH /api/lectures/{lecture_id}/audio-start-time`:
+
+```json
+{"time": "10:01:07", "timezone_offset": "+03:00"}
+```
+
+Omit `date` to use lecture_date. `HH:MM` also works and supplies zero seconds;
+fractions, invalid dates/times/offsets, and extra fields are rejected with 422.
+Send `{"time": null}` to clear. No new dependency is required.
+
+Example effective state for a lecture dated `2026-09-28` (selected fields):
+
+```json
+{
+  "local_datetime": "2026-09-28T10:01:07",
+  "aware_datetime": "2026-09-28T10:01:07+03:00",
+  "timezone_offset": "+03:00",
+  "timezone_known": true,
+  "source": "user",
+  "status": "user_confirmed",
+  "confidence": "user_confirmed",
+  "date_source": "lecture_date",
+  "revision": 1
+}
+```
+
+Edits atomically update only session JSON. They preserve original audio/images,
+normalization, segment intervals, overlaps, and existing exports. The last 20 edits
+retain previous/current effective values and UTC edit time; identical saves are
+no-ops. A monotonic effective-time revision is an input for future visual alignment
+to detect stale results, not an audio processing trigger. No alignment, clock
+correction, or downstream recalculation is implemented here. Edits during audio
+processing return 409; a late upload probe cannot overwrite a user's confirmation.
+Older sessions show a default candidate/unknown state without being modified by GET.
+
+Tests cover time-only input and seconds, candidate overrides, unknown/explicit
+offsets, explicit different dates, invalid inputs, persisted round trips, bounded
+history, clearing, idempotence, old sessions, late probe publication, busy requests,
+and unchanged audio bytes/hashes/mtime and segment/export session data.
 
 ## Tests
 

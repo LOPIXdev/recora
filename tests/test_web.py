@@ -27,6 +27,9 @@ class WebTests(unittest.TestCase):
         self.assertIn('id="audio-part-list"', response.text)
         self.assertIn('id="image-metadata-table"', response.text)
         self.assertIn('id="image-metadata-rows"', response.text)
+        self.assertIn('id="audio-start-form"', response.text)
+        self.assertIn('id="audio-start-clock" type="time" step="1"', response.text)
+        self.assertIn('id="audio-start-other-date"', response.text)
         for path, mime in (("/static/styles.css", "text/css"), ("/static/app.js", "javascript")):
             asset = self.client.get(path)
             self.assertEqual(asset.status_code, 200)

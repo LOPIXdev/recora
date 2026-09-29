@@ -7,6 +7,7 @@ from threading import Lock
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import Settings, load_settings
 from app.diagnostics import data_status, system_status
@@ -15,6 +16,14 @@ from app.audio import analyze_segmentation
 from app.normalization import normalize_audio, file_hash
 from app.uploads import receive_lecture
 from app.exports import export_audio_parts, part_download
+from app.storage import save_audio_start_time
+
+
+class AudioStartTimeUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    time: str | None = Field(..., description="HH:MM[:SS]; null explicitly clears the effective time", max_length=8)
+    date: str | None = Field(None, description="Omit to use lecture_date", max_length=10)
+    timezone_offset: str | None = Field(None, description="Explicit UTC offset; omitted means unknown", max_length=6)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -97,6 +106,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.get("/api/lectures/{lecture_id}")
     def lecture(lecture_id: str):
         return read_session(application.state.settings, lecture_id)
+
+    @application.patch("/api/lectures/{lecture_id}/audio-start-time")
+    def update_audio_start_time(lecture_id: str, payload: AudioStartTimeUpdate):
+        lock = application.state.processing_lock
+        if not lock.acquire(blocking=False):
+            raise UploadError(409, "Another audio processing request is active. Save start time when it finishes.")
+        try:
+            return save_audio_start_time(application.state.settings, lecture_id,
+                                         payload.time, payload.date, payload.timezone_offset)
+        except OSError as exc:
+            raise UploadError(503, "Start time could not be saved. Check local storage.") from exc
+        finally:
+            lock.release()
 
     @application.post("/api/lectures/{lecture_id}/normalize")
     def normalize(lecture_id: str):

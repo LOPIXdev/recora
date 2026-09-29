@@ -23,6 +23,14 @@
   let canExport = false;
   const exportButton = document.getElementById("export-button");
   const exportStatus = document.getElementById("export-status");
+  const startForm = document.getElementById("audio-start-form");
+  const startFields = document.getElementById("audio-start-fields");
+  const startClock = document.getElementById("audio-start-clock");
+  const startOtherDate = document.getElementById("audio-start-other-date");
+  const startDate = document.getElementById("audio-start-date");
+  const startOffset = document.getElementById("audio-start-offset");
+  const startStatus = document.getElementById("audio-start-status");
+  let lastLectureDate = null;
 
   function localToday() {
     const today = new Date();
@@ -53,6 +61,7 @@
   function setBusy(value) {
     uploading = value;
     fields.disabled = value;
+    startFields.disabled = value;
     form.setAttribute("aria-busy", String(value));
     planButton.disabled = value || !canPlan;
     exportButton.disabled = value || !canExport;
@@ -88,10 +97,12 @@
     }
     document.getElementById("success-probe").textContent = summary;
     lastLecture = session.lecture_id;
+    lastLectureDate = session.lecture_date;
     showProcessing(session);
     showSegmentation(session);
     showExports(session);
     showImages(session);
+    showStartTime(session);
     normalizeButton.disabled = !(probe && probe.success);
     document.getElementById("lecture-status").href = `/api/lectures/${encodeURIComponent(session.lecture_id)}`;
     document.getElementById("preview-link").href = `/?lecture=${encodeURIComponent(session.lecture_id)}`;
@@ -123,6 +134,65 @@
       body.appendChild(row);
     }
   }
+
+  function showStartTime(session) {
+    const state = session.audio_start_time || {};
+    const local = state.local_datetime;
+    startClock.value = local ? local.slice(11, 19) : "";
+    startOtherDate.checked = state.date_source === "user_selected_date";
+    startDate.value = local ? local.slice(0, 10) : session.lecture_date;
+    startDate.hidden = !startOtherDate.checked;
+    startDate.disabled = !startOtherDate.checked;
+    startDate.required = startOtherDate.checked;
+    startOffset.value = state.timezone_offset || "";
+    document.getElementById("audio-start-date-help").textContent = `Uses lecture date ${session.lecture_date} unless you choose another date.`;
+    startStatus.textContent = `${state.status || "unknown"}${local ? ` · ${state.aware_datetime || local} · ${state.timezone_known ? "UTC offset known" : "Timezone unknown"}` : " · Recording start not confirmed"}`;
+    const candidates = state.metadata_candidates || [];
+    document.getElementById("audio-start-candidate").textContent = candidates.length
+      ? `Candidate from media metadata (as recorded): ${candidates.map((candidate) => `${candidate.raw_value} (${candidate.source}${candidate.status === "invalid" ? ", invalid timestamp" : ""})`).join("; ")}. Creation time may differ from recording start; confirm manually.`
+      : "No start-time candidate from media metadata.";
+  }
+
+  startOtherDate.addEventListener("change", () => {
+    startDate.hidden = !startOtherDate.checked;
+    startDate.disabled = !startOtherDate.checked;
+    startDate.required = startOtherDate.checked;
+    if (!startOtherDate.checked) startDate.value = lastLectureDate;
+  });
+
+  async function saveStartTime(clear) {
+    if (uploading || !lastLecture) return;
+    if (!clear && !startForm.reportValidity()) return;
+    const payload = clear ? { time: null } : {
+      time: startClock.value,
+      date: startOtherDate.checked ? startDate.value : null,
+      timezone_offset: startOffset.value.trim() || null,
+    };
+    const lectureId = lastLecture;
+    const normalizeWasDisabled = normalizeButton.disabled;
+    normalizeButton.disabled = true;
+    setBusy(true);
+    startStatus.textContent = "Saving recording start…";
+    try {
+      const response = await fetch(`/api/lectures/${encodeURIComponent(lectureId)}/audio-start-time`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+      });
+      const session = await response.json();
+      if (!response.ok) throw new Error(typeof session.detail === "string" ? session.detail : "Invalid recording start. Check the time, date, and UTC offset.");
+      showStartTime(session);
+    } catch (failure) {
+      startStatus.textContent = failure.message || "Recording start could not be saved. Check lecture status before retrying.";
+    } finally {
+      setBusy(false);
+      normalizeButton.disabled = normalizeWasDisabled;
+    }
+  }
+
+  startForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    saveStartTime(false);
+  });
+  document.getElementById("audio-start-clear").addEventListener("click", () => saveStartTime(true));
 
   audio.addEventListener("change", selections);
   photos.addEventListener("change", selections);

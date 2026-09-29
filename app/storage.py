@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+from threading import Lock
 import unicodedata
 from uuid import uuid4
 
@@ -14,6 +15,9 @@ from app.config import Settings
 
 LECTURE_ID = re.compile(r"^[0-9a-f]{32}$")
 RESERVED_NAME = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$", re.I)
+# Serialize start edits with the upload's final probe publication. Audio actions
+# separately use the application processing lock to prevent stale session writes.
+START_METADATA_LOCK = Lock()
 
 
 class UploadError(Exception):
@@ -157,6 +161,8 @@ class SessionWriter:
             "uploaded_files": {"audio": self.audio, "images": self.images},
             "image_metadata": image_metadata,
         }
+        from app.start_time import initial_start_time
+        session["audio_start_time"] = initial_start_time(session)
         pending = safe_path(self.root, "lectures", self.lecture_id, "session.pending.json")
         final = safe_path(self.root, "lectures", self.lecture_id, "session.json")
         with pending.open("x", encoding="utf-8") as stream:
@@ -197,15 +203,28 @@ def read_session(settings: Settings, lecture_id: str) -> dict:
         raise UploadError(503, "Session metadata is unavailable or invalid.") from exc
     if not isinstance(session, dict) or session.get("lecture_id") != lecture_id:
         raise UploadError(503, "Session metadata is invalid.")
+    if "audio_start_time" not in session:
+        # Add a view for older sessions, without writing during a GET request.
+        from app.start_time import initial_start_time
+        session["audio_start_time"] = initial_start_time(session)
     return session
 
 
 def save_probe(settings: Settings, session: dict, probe: dict) -> dict:
     """Replace metadata only after upload acceptance; originals are never opened."""
+    with START_METADATA_LOCK:
+        # A user may have edited start time while the accepted upload was probing.
+        current = read_session(settings, session["lecture_id"])
+        return _save_probe(settings, current, probe)
+
+
+def _save_probe(settings: Settings, session: dict, probe: dict) -> dict:
     updated = {**session, "audio_probe": probe,
                "media_validation": "probed" if probe["success"] else "failed",
                "processing_status": "probed" if probe["success"] else "probe_failed",
                "errors": [] if probe["success"] else [probe["error"]]}
+    from app.start_time import with_candidates
+    updated["audio_start_time"] = with_candidates(updated)
     pending = safe_path(settings.data_root, "lectures", session["lecture_id"], "probe.pending.json")
     final = safe_path(settings.data_root, "lectures", session["lecture_id"], "session.json")
     with pending.open("x", encoding="utf-8") as stream:
@@ -213,6 +232,25 @@ def save_probe(settings: Settings, session: dict, probe: dict) -> dict:
         stream.write("\n")
     pending.replace(final)
     return updated
+
+
+def save_audio_start_time(settings: Settings, lecture_id: str, time_value: str | None,
+                          date_value: str | None, offset_value: str | None) -> dict:
+    from app.start_time import user_start_time
+
+    with START_METADATA_LOCK:
+        session = read_session(settings, lecture_id)
+        result = user_start_time(session, time_value, date_value, offset_value)
+        updated = {**session, "audio_start_time": result}
+        if session["audio_start_time"] == result:
+            return updated
+        pending = safe_path(settings.data_root, "lectures", lecture_id, "start-time.pending.json")
+        final = safe_path(settings.data_root, "lectures", lecture_id, "session.json")
+        with pending.open("x", encoding="utf-8") as stream:
+            json.dump(updated, stream, ensure_ascii=False, indent=2, allow_nan=False)
+            stream.write("\n")
+        pending.replace(final)
+        return updated
 
 
 def save_processing(settings: Settings, session: dict, processing: dict) -> dict:

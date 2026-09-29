@@ -4,6 +4,8 @@
 
 - Accept exactly one raw lecture audio file per lecture through a browser.
 - Accept optional lecture photos, preserve them, and read image headers/EXIF.
+- Store an explicit, user-confirmed recording start wall-clock time separately
+  from untrusted media creation-time candidates and media-relative audio timing.
 - Preserve the original audio bytes without modification or automatic deletion.
 - Inspect audio duration, streams, codec, and other technical properties using
   ffprobe/FFmpeg.
@@ -39,7 +41,8 @@
    must not overwrite originals or a previously completed export run.
 3. Preserve all original audio time and content. Quiet detection is analysis only;
    it must never remove silence or concatenate separated regions of the master.
-4. Use the original recording's media-relative timeline for all metadata. A
+4. Use the original recording's media-relative timeline for audio intervals. Keep
+   capture/start wall-clock metadata separate; editing it never shifts audio. A
    working copy must preserve time alignment; each exported part must record its
    source interval, actual duration, and overlap. Reject timeline-changing output.
 5. Parts must cover the recording from time zero through its end without gaps.
@@ -91,3 +94,10 @@ Missing capture times require manual timing; unknown timezones stay unknown.
 Photo-to-part mapping, clock correction, ZIP exports, and the broader pipeline
 remain deferred. The Step 3.1 setup-plan prompt authorizes this metadata-only
 extension of the earlier scope.
+
+Step 3.2 adds recording start-time confirmation/override in the lecture UI and
+session JSON, with optional explicit date/UTC offset, candidate diagnostics, and
+bounded edit history. Metadata candidates are never automatically effective.
+Estimated is a reserved distinct state; no automatic estimate is computed.
+An effective-time revision lets later visual alignment detect stale inputs;
+this step does not align images or recalculate any audio processing.
