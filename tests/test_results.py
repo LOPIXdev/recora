@@ -95,7 +95,9 @@ class ResultsTests(unittest.TestCase):
         self.assertIn("RECORA_2026-09-28_FULL_ARCHIVE.zip", response.headers["content-disposition"])
         self.assertEqual(len(response.content), data["full_archive"]["size_bytes"])
         for path, facts in before.items():
-            self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), facts)
+            if path.name != "session.json":
+                self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), facts)
+        self.assertEqual(self.client.get(self.base).json()["processing_status"], "ready")
 
     def test_invalid_ids_kinds_traversal_and_cross_lecture_are_denied(self):
         data = self.prepare()

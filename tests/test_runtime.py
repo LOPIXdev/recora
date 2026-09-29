@@ -17,7 +17,7 @@ from app.logging_setup import BoundedFileHandler, EventFormatter, configure_logg
 from app.main import create_app
 from app.runtime import main
 from app.windows_instance import windows_instance
-from app.storage import read_session
+from app.storage import read_session, save_state
 import test_archives
 from test_uploads import AUDIO, FIELDS
 
@@ -140,6 +140,71 @@ class RuntimeTests(unittest.TestCase):
         for required in ("startup", "shutdown", "lecture_upload_accepted", "processing_start",
                          "processing_completion", "processing_failure"):
             self.assertIn(required, events)
+
+    def test_normalization_and_export_failure_retry_preserve_original(self):
+        with TestClient(create_app(self.settings)) as client:
+            session = self.upload(client)
+            lecture_id = session["lecture_id"]
+            original = self.settings.data_root / "lectures" / lecture_id / "original/audio/private-lecture.wav"
+            with patch("app.main.normalize_audio", side_effect=RuntimeError("normalization fault")):
+                self.assertEqual(client.post(f"/api/lectures/{lecture_id}/normalize").status_code, 503)
+            failed = client.get(f"/api/lectures/{lecture_id}").json()
+            self.assertEqual(failed["processing_status"], "processing_failed")
+            self.assertEqual(failed["last_successful_state"], "uploaded")
+            self.assertTrue(failed["retryable"])
+            self.assertEqual(failed["failed_operation"], "normalize")
+            self.assertEqual(original.read_bytes(), AUDIO)
+            with patch("app.main.normalize_audio", return_value={"status": "not_needed", "success": True,
+                                                                  "error": None}):
+                recovered = client.post(f"/api/lectures/{lecture_id}/retry")
+            self.assertEqual(recovered.status_code, 200, recovered.text)
+            self.assertEqual(recovered.json()["processing_status"], "normalization_not_needed")
+            self.assertFalse(recovered.json()["retryable"])
+            self.assertIsNone(recovered.json()["current_error"])
+            with patch("app.main.export_audio_parts", side_effect=RuntimeError("export fault")):
+                self.assertEqual(client.post(f"/api/lectures/{lecture_id}/export-parts").status_code, 503)
+            failed = client.get(f"/api/lectures/{lecture_id}").json()
+            self.assertEqual(failed["processing_status"], "export_failed")
+            self.assertEqual(failed["last_successful_state"], "normalization_not_needed")
+            self.assertEqual(failed["failed_operation"], "export_parts")
+            with patch("app.main.export_audio_parts", return_value={"status": "completed", "success": True,
+                                                                       "error": None}):
+                recovered = client.post(f"/api/lectures/{lecture_id}/retry")
+            self.assertEqual(recovered.status_code, 200, recovered.text)
+            self.assertEqual(recovered.json()["processing_status"], "segments_exported")
+            self.assertEqual(original.read_bytes(), AUDIO)
+
+    def test_transient_restart_and_duplicate_recovery_request(self):
+        with TestClient(create_app(self.settings)) as client:
+            session = self.upload(client)
+            lecture_id = session["lecture_id"]
+        save_state(self.settings, read_session(self.settings, lecture_id), "exporting_segments")
+        with TestClient(create_app(self.settings)) as client:
+            recovered = client.get(f"/api/lectures/{lecture_id}").json()
+            self.assertEqual(recovered["processing_status"], "export_failed")
+            self.assertEqual(recovered["failed_operation"], "export_parts")
+            self.assertTrue(recovered["retryable"])
+            client.app.state.processing_lock.acquire()
+            try:
+                self.assertEqual(client.post(f"/api/lectures/{lecture_id}/retry").status_code, 409)
+                self.assertEqual(client.post(f"/api/lectures/{lecture_id}/restart-processing").status_code, 409)
+            finally:
+                client.app.state.processing_lock.release()
+            original = self.settings.data_root / "lectures" / lecture_id / "original/audio/private-lecture.wav"
+            self.assertEqual(original.read_bytes(), AUDIO)
+
+    def test_failed_metadata_replace_keeps_complete_previous_json(self):
+        with TestClient(create_app(self.settings)) as client:
+            session = self.upload(client)
+        lecture_id = session["lecture_id"]
+        path = self.settings.data_root / "lectures" / lecture_id / "session.json"
+        before = path.read_bytes()
+        with patch("pathlib.Path.replace", side_effect=OSError("simulated interruption")):
+            with self.assertRaises(OSError):
+                save_state(self.settings, read_session(self.settings, lecture_id), "processing")
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(json.loads(path.read_text())["lecture_id"], lecture_id)
+        self.assertFalse(list(path.parent.glob("session_*.pending.json")))
 
     def test_unexpected_probe_failure_keeps_accepted_original_and_failed_session(self):
         with TestClient(create_app(self.settings)) as client:

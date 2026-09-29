@@ -136,6 +136,10 @@
       </div>
       <p class="hint">A boundary belongs to the next part. Overlap visuals are included in each covering part with one primary owner.</p>
       <button id="normalize-button" type="button">Normalize audio</button>
+      <p id="lifecycle-state" role="status" aria-live="polite"></p>
+      <p id="lifecycle-error" role="alert" hidden></p>
+      <button id="retry-button" type="button" hidden>Retry failed step</button>
+      <button id="restart-button" type="button" hidden>Restart processing from original</button>
       <p class="hint">Optional level adjustment. Originals and pauses stay preserved.</p>
       <a id="processed-download" class="status-link" hidden>Download processed audio →</a>
       <button id="plan-button" type="button" disabled>Plan segments</button>

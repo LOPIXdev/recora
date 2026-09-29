@@ -15,6 +15,8 @@
   let uploading = false;
   let lastLecture = null;
   const normalizeButton = document.getElementById("normalize-button");
+  const retryButton = document.getElementById("retry-button");
+  const restartButton = document.getElementById("restart-button");
   const processingMessage = document.getElementById("success-processing");
   const processedDownload = document.getElementById("processed-download");
   const planButton = document.getElementById("plan-button");
@@ -111,6 +113,7 @@
     showClockOffset(session);
     showVisualTimeline(session);
     showVisualParts(session);
+    showLifecycle(session);
     normalizeButton.disabled = !(probe && probe.success);
     document.getElementById("lecture-status").href = `/api/lectures/${encodeURIComponent(session.lecture_id)}`;
     document.getElementById("preview-link").href = `/?lecture=${encodeURIComponent(session.lecture_id)}`;
@@ -122,6 +125,39 @@
     selections();
     document.getElementById("success-title").focus();
   }
+
+  function showLifecycle(session) {
+    const state = session.processing_status || "uploaded";
+    document.getElementById("lifecycle-state").textContent = `Processing state: ${state.replaceAll("_", " ")} · Last completed: ${(session.last_successful_state || "uploaded").replaceAll("_", " ")}`;
+    const error = document.getElementById("lifecycle-error");
+    error.textContent = session.current_error || "";
+    error.hidden = !session.current_error;
+    retryButton.hidden = !session.retryable;
+    restartButton.hidden = !(session.audio_probe && session.audio_probe.success);
+  }
+
+  async function recoveryAction(path, button) {
+    if (uploading || !lastLecture) return;
+    setBusy(true);
+    retryButton.disabled = true;
+    restartButton.disabled = true;
+    try {
+      const response = await fetch(`/api/lectures/${encodeURIComponent(lastLecture)}/${path}`, { method: "POST" });
+      const session = await response.json();
+      if (!response.ok) throw new Error(typeof session.detail === "string" ? session.detail : "Processing request failed.");
+      showSuccess(session);
+    } catch (failure) {
+      document.getElementById("lifecycle-error").textContent = failure.message || "Request failed. Check lecture status before retrying.";
+      document.getElementById("lifecycle-error").hidden = false;
+    } finally {
+      setBusy(false);
+      retryButton.disabled = false;
+      restartButton.disabled = false;
+    }
+  }
+
+  retryButton.addEventListener("click", () => recoveryAction("retry", retryButton));
+  restartButton.addEventListener("click", () => recoveryAction("restart-processing", restartButton));
 
   function showImages(session) {
     const body = document.getElementById("image-metadata-rows");

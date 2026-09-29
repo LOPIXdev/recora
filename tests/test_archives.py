@@ -235,8 +235,10 @@ class ArchiveAPITests(unittest.TestCase):
         for record in response.json()["archives"]:
             self.assertEqual((root / record["path"]).stat().st_size, record["size_bytes"])
         for p, facts in before.items():
-            self.assertEqual((p.read_bytes(), p.stat().st_mtime_ns), facts)
-        self.assertEqual(self.client.get(f"/api/lectures/{session['lecture_id']}").json(), session)
+            if p.name != "session.json":
+                self.assertEqual((p.read_bytes(), p.stat().st_mtime_ns), facts)
+        self.assertEqual(self.client.get(f"/api/lectures/{session['lecture_id']}").json()["processing_status"],
+                         "ready")
         self.client.app.state.processing_lock.acquire()
         try:
             self.assertEqual(self.client.post(url).status_code, 409)

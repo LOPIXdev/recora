@@ -14,7 +14,7 @@ from starlette.requests import ClientDisconnect
 from app.config import Settings
 from app.audio import probe_audio
 from app.logging_setup import event, processing_job
-from app.storage import SessionWriter, UploadError, sanitize_filename, save_probe
+from app.storage import SessionWriter, UploadError, sanitize_filename, save_probe, save_state
 
 CHUNK_BYTES = 64 * 1024
 MAX_FIELD_BYTES = 1024
@@ -184,6 +184,7 @@ async def receive_lecture(request: Request, settings: Settings) -> dict:
         session = await run_in_threadpool(upload.finish)
         event("lecture_upload_accepted", lecture_id=session["lecture_id"])
         with processing_job("probe_audio", session["lecture_id"]) as outcome:
+            session = await run_in_threadpool(save_state, settings, session, "probing", operation="probe")
             try:
                 probe = await run_in_threadpool(probe_audio, settings, session)
             except Exception:

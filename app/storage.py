@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -18,6 +19,73 @@ RESERVED_NAME = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$",
 # Serialize wall-clock edits with the upload's final probe publication. Audio actions
 # separately use the application processing lock to prevent stale session writes.
 START_METADATA_LOCK = Lock()
+
+# processing_status is the one session-level lifecycle field. Per-stage records
+# retain their detailed facts and run IDs; they are not a second state machine.
+SUCCESS_STATES = ("uploaded", "probed", "normalization_not_needed", "processed",
+                  "segments_planned", "segments_exported", "manifests_ready", "ready")
+TRANSIENT_STATES = ("probing", "processing", "planning_segments", "exporting_segments",
+                    "generating_manifests", "generating_archives")
+FAILURE_STATES = ("probe_failed", "processing_failed", "planning_failed", "export_failed",
+                  "manifests_failed", "archives_failed")
+PROCESSING_STATES = frozenset((*SUCCESS_STATES, *TRANSIENT_STATES, *FAILURE_STATES))
+
+
+def _atomic_session(settings: Settings, session: dict) -> None:
+    """Publish a complete JSON document on the same filesystem as session.json."""
+    lecture_id = session["lecture_id"]
+    pending = safe_path(settings.data_root, "lectures", lecture_id, f"session_{uuid4().hex}.pending.json")
+    final = safe_path(settings.data_root, "lectures", lecture_id, "session.json")
+    try:
+        with pending.open("x", encoding="utf-8") as stream:
+            json.dump(session, stream, ensure_ascii=False, indent=2, allow_nan=False)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        pending.replace(final)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def with_lifecycle(session: dict) -> dict:
+    """View old sessions without mutating their stored metadata during GET."""
+    state = session.get("processing_status", "uploaded")
+    if state not in PROCESSING_STATES:
+        state = "uploaded"
+    successful = session.get("last_successful_state")
+    if successful not in SUCCESS_STATES:
+        probe = session.get("audio_probe")
+        successful = state if state in SUCCESS_STATES else (
+            "probed" if isinstance(probe, dict) and probe.get("success") else "uploaded")
+    error = session.get("current_error")
+    if "current_error" not in session:
+        errors = session.get("errors")
+        error = errors[-1] if isinstance(errors, list) and errors else None
+    return {**session, "processing_status": state, "last_successful_state": successful,
+            "updated_at": session.get("updated_at", session.get("state_updated_at", session.get("created_at"))),
+            "current_error": error, "retryable": session.get("retryable", state in FAILURE_STATES),
+            "active_operation": session.get("active_operation"),
+            "failed_operation": session.get("failed_operation", {
+                "probe_failed": "probe", "processing_failed": "normalize",
+                "planning_failed": "plan_segments", "export_failed": "export_parts",
+                "manifests_failed": "generate_manifests", "archives_failed": "export_archives",
+            }.get(state))}
+
+
+def save_state(settings: Settings, session: dict, state: str, *, error: str | None = None,
+               operation: str | None = None, retryable: bool = False) -> dict:
+    if state not in PROCESSING_STATES:
+        raise ValueError("Unknown lecture processing state.")
+    previous = with_lifecycle(session)
+    updated = {**previous, "processing_status": state,
+               "last_successful_state": state if state in SUCCESS_STATES else previous["last_successful_state"],
+               "updated_at": datetime.now(timezone.utc).isoformat(),
+               "current_error": error, "retryable": retryable,
+               "active_operation": operation if state in TRANSIENT_STATES else None,
+               "failed_operation": operation if state in FAILURE_STATES else None,
+               "errors": [error] if error else []}
+    _atomic_session(settings, updated)
+    return updated
 
 
 class UploadError(Exception):
@@ -157,7 +225,11 @@ class SessionWriter:
             "created_at": datetime.now(timezone.utc).isoformat(),
             "original_audio_filename": self.audio["filename"],
             "uploaded_image_filenames": [image["filename"] for image in self.images],
-            "processing_status": "uploaded", "media_validation": "pending", "errors": [],
+            "processing_status": "uploaded", "last_successful_state": "uploaded",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "current_error": None, "retryable": False, "failed_operation": None,
+            "active_operation": None,
+            "media_validation": "pending", "errors": [],
             "uploaded_files": {"audio": self.audio, "images": self.images},
             "image_metadata": image_metadata,
         }
@@ -170,6 +242,8 @@ class SessionWriter:
         with pending.open("x", encoding="utf-8") as stream:
             json.dump(session, stream, ensure_ascii=False, indent=2)
             stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
         if final.exists():
             raise UploadError(409, "Session metadata already exists.")
         pending.rename(final)
@@ -210,7 +284,7 @@ def read_session(settings: Settings, lecture_id: str) -> dict:
         from app.start_time import initial_start_time
         session["audio_start_time"] = initial_start_time(session)
     from app.visual_parts import with_visual_part_mapping
-    return with_visual_part_mapping(session)
+    return with_lifecycle(with_visual_part_mapping(session))
 
 
 def save_probe(settings: Settings, session: dict, probe: dict) -> dict:
@@ -223,20 +297,14 @@ def save_probe(settings: Settings, session: dict, probe: dict) -> dict:
 
 def _save_probe(settings: Settings, session: dict, probe: dict) -> dict:
     updated = {**session, "audio_probe": probe,
-               "media_validation": "probed" if probe["success"] else "failed",
-               "processing_status": "probed" if probe["success"] else "probe_failed",
-               "errors": [] if probe["success"] else [probe["error"]]}
+               "media_validation": "probed" if probe["success"] else "failed"}
     from app.start_time import with_candidates
     updated["audio_start_time"] = with_candidates(updated)
     from app.visual_parts import with_visual_part_mapping
     updated = with_visual_part_mapping(updated)
-    pending = safe_path(settings.data_root, "lectures", session["lecture_id"], "probe.pending.json")
-    final = safe_path(settings.data_root, "lectures", session["lecture_id"], "session.json")
-    with pending.open("x", encoding="utf-8") as stream:
-        json.dump(updated, stream, ensure_ascii=False, indent=2, allow_nan=False)
-        stream.write("\n")
-    pending.replace(final)
-    return updated
+    return save_state(settings, updated, "probed" if probe["success"] else "probe_failed",
+                      error=None if probe["success"] else probe.get("error", "Audio probe failed."),
+                      operation="probe", retryable=not probe["success"])
 
 
 def save_audio_start_time(settings: Settings, lecture_id: str, time_value: str | None,
@@ -251,12 +319,7 @@ def save_audio_start_time(settings: Settings, lecture_id: str, time_value: str |
             return updated
         from app.visual_parts import with_visual_part_mapping
         updated = with_visual_part_mapping(updated)
-        pending = safe_path(settings.data_root, "lectures", lecture_id, "start-time.pending.json")
-        final = safe_path(settings.data_root, "lectures", lecture_id, "session.json")
-        with pending.open("x", encoding="utf-8") as stream:
-            json.dump(updated, stream, ensure_ascii=False, indent=2, allow_nan=False)
-            stream.write("\n")
-        pending.replace(final)
+        _atomic_session(settings, updated)
         return updated
 
 
@@ -270,31 +333,20 @@ def save_visual_clock_offset(settings: Settings, lecture_id: str, seconds: int) 
         updated = with_visual_part_mapping(updated)
         if updated == session:
             return updated
-        pending = safe_path(settings.data_root, "lectures", lecture_id, "clock-offset.pending.json")
-        final = safe_path(settings.data_root, "lectures", lecture_id, "session.json")
-        with pending.open("x", encoding="utf-8") as stream:
-            json.dump(updated, stream, ensure_ascii=False, indent=2, allow_nan=False)
-            stream.write("\n")
-        pending.replace(final)
+        _atomic_session(settings, updated)
         return updated
 
 
 def save_processing(settings: Settings, session: dict, processing: dict) -> dict:
-    updated = {**session, "audio_processing": processing,
-               "processing_status": "processing" if processing["status"] == "running" else
-                   "normalization_not_needed" if processing["status"] == "not_needed" else
-                   "processed" if processing.get("success") else "processing_failed",
-               "errors": [] if processing.get("success") or processing["status"] == "running"
-                   else [processing["error"]]}
+    updated = {**session, "audio_processing": processing}
     from app.visual_parts import with_visual_part_mapping
     updated = with_visual_part_mapping(updated)
-    pending = safe_path(settings.data_root, "lectures", session["lecture_id"], "processing.pending.json")
-    final = safe_path(settings.data_root, "lectures", session["lecture_id"], "session.json")
-    with pending.open("x", encoding="utf-8") as stream:
-        json.dump(updated, stream, ensure_ascii=False, indent=2, allow_nan=False)
-        stream.write("\n")
-    pending.replace(final)
-    return updated
+    state = ("processing" if processing["status"] == "running" else
+             "normalization_not_needed" if processing["status"] == "not_needed" else
+             "processed" if processing.get("success") else "processing_failed")
+    return save_state(settings, updated, state,
+                      error=processing.get("error") if state == "processing_failed" else None,
+                      operation="normalize", retryable=state == "processing_failed")
 
 
 def save_segmentation(settings: Settings, session: dict, analysis: dict) -> dict:
@@ -302,23 +354,19 @@ def save_segmentation(settings: Settings, session: dict, analysis: dict) -> dict
     updated = {**session, "audio_segmentation": analysis}
     from app.visual_parts import with_visual_part_mapping
     updated = with_visual_part_mapping(updated)
-    pending = safe_path(settings.data_root, "lectures", session["lecture_id"], "segmentation.pending.json")
-    final = safe_path(settings.data_root, "lectures", session["lecture_id"], "session.json")
-    with pending.open("x", encoding="utf-8") as stream:
-        json.dump(updated, stream, ensure_ascii=False, indent=2, allow_nan=False)
-        stream.write("\n")
-    pending.replace(final)
-    return updated
+    state = ("planning_segments" if analysis.get("status") == "running" else
+             "segments_planned" if analysis.get("success") else "planning_failed")
+    return save_state(settings, updated, state,
+                      error=analysis.get("error") if state == "planning_failed" else None,
+                      operation="plan_segments", retryable=state == "planning_failed")
 
 
 def save_exports(settings: Settings, session: dict, exports: dict) -> dict:
     updated = {**session, "audio_exports": exports}
     from app.visual_parts import with_visual_part_mapping
     updated = with_visual_part_mapping(updated)
-    pending = safe_path(settings.data_root, "lectures", session["lecture_id"], "exports.pending.json")
-    final = safe_path(settings.data_root, "lectures", session["lecture_id"], "session.json")
-    with pending.open("x", encoding="utf-8") as stream:
-        json.dump(updated, stream, ensure_ascii=False, indent=2, allow_nan=False)
-        stream.write("\n")
-    pending.replace(final)
-    return updated
+    state = ("exporting_segments" if exports.get("status") == "running" else
+             "segments_exported" if exports.get("success") else "export_failed")
+    return save_state(settings, updated, state,
+                      error=exports.get("error") if state == "export_failed" else None,
+                      operation="export_parts", retryable=state == "export_failed")

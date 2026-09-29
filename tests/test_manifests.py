@@ -268,9 +268,11 @@ class ManifestAPITests(unittest.TestCase):
         response = self.client.post(url)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), self.client.post(url).json())
-        self.assertEqual(self.client.get(f"/api/lectures/{session['lecture_id']}").json(), session)
+        self.assertEqual(self.client.get(f"/api/lectures/{session['lecture_id']}").json()["processing_status"],
+                         "manifests_ready")
         for path, facts in before.items():
-            self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), facts)
+            if path.name != "session.json":
+                self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), facts)
         md = root / response.json()["directory"] / "manifest.md"
         self.assertTrue(md.is_file())
         self.assertIn("inclusion: overlap-context", md.read_text(encoding="utf-8"))

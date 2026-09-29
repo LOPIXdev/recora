@@ -233,9 +233,29 @@ estimates without a cross-check also produce warnings. No timeline is shifted.
 Success sets `processing_status` to `probed` and `media_validation` to `probed`;
 this does not certify that every audio packet can be decoded. Failure sets these
 to `probe_failed` and `failed`, records a safe error, and still returns HTTP 201
-with the accepted session. Originals are always retained. Interrupted requests
-or failed metadata writes may leave the accepted session at `uploaded`/`pending`;
-there is no automatic retry or migration of earlier sessions in this step.
+with the accepted session. Originals are always retained. The lifecycle now
+records `probing` before the check and marks an interrupted check retryable
+after restart.
+
+## Processing recovery (Step 6.1)
+
+`session.json` keeps one lecture-level `processing_status`: `uploaded`,
+`probing`, `probed`, `probe_failed`, `processing`, `processed`,
+`normalization_not_needed`, `processing_failed`, `planning_segments`,
+`segments_planned`, `planning_failed`, `exporting_segments`,
+`segments_exported`, `export_failed`, `generating_manifests`,
+`manifests_ready`, `manifests_failed`, `generating_archives`, `ready`, or
+`archives_failed`. Visual alignment is calculated from session facts when read;
+it has no separate job. Package assembly retains its existing action and output.
+
+The same session also records `last_successful_state`, `updated_at`,
+`current_error`, `retryable`, and `failed_operation`. Metadata updates write a
+unique temporary JSON file, flush it, and replace `session.json`. Startup marks
+transient work interrupted and retryable without deleting files. **Retry failed
+step** reruns that step; **Restart processing from original** creates a fresh
+normalization run. Both use the existing processing lock. Original media and
+earlier derived runs remain intact. Existing sessions gain a compatible read
+view for the new fields; a subsequent write persists them.
 
 The configured ffprobe must support JSON output, `show_entries`, the file protocol
 and MOV/MP3/WAV/AAC demuxers. Windows requires a native `.exe`; scripts are refused.

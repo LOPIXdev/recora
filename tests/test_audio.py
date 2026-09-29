@@ -185,7 +185,7 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         root = next((self.settings.data_root / "lectures").iterdir())
         self.assertEqual((root / "original/audio/lecture.wav").read_bytes(), AUDIO)
-        self.assertEqual(json.loads((root / "session.json").read_text())["processing_status"], "uploaded")
+        self.assertEqual(json.loads((root / "session.json").read_text())["processing_status"], "probing")
 
     @unittest.skipUnless(shutil.which("ffprobe"), "ffprobe is not installed on PATH")
     def test_real_generated_wav_and_invalid_media(self):

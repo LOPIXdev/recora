@@ -275,7 +275,7 @@ class AnalysisTests(unittest.TestCase):
             session = response.json()
             self.assertTrue(session["audio_segmentation"]["success"])
             self.assertEqual(session["audio_processing"], self.processing)
-            self.assertEqual(session["processing_status"], "normalization_not_needed")
+            self.assertEqual(session["processing_status"], "segments_planned")
             self.assertEqual(client.get(url).json(), session)
             self.assertEqual(client.get(url + "/processed-audio").content, b"original audio")
             self.assertEqual(client.post("/api/lectures/invalid/plan-segments").status_code, 404)

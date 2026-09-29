@@ -13,8 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.config import Settings, load_settings
 from app.diagnostics import system_status
 from app.logging_setup import event, processing_job
-from app.storage import LECTURE_ID, UploadError, read_session, safe_path, save_processing, save_segmentation, save_exports
+from app.storage import (LECTURE_ID, UploadError, read_session, safe_path, save_processing,
+                         save_segmentation, save_exports, save_state, TRANSIENT_STATES)
 from app.audio import analyze_segmentation
+from app.audio import probe_audio
 from app.normalization import normalize_audio, file_hash
 from app.uploads import receive_lecture
 from app.exports import export_audio_parts, part_download
@@ -94,12 +96,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                               operation="plan_segments", status="interrupted")
                     exports = session.get("audio_exports")
                     if isinstance(exports, dict) and exports.get("status") == "running":
-                        save_exports(application.state.settings, session, {
+                        session = save_exports(application.state.settings, session, {
                             **exports, "status": "interrupted", "success": False,
                             "error": "Audio part export was interrupted by server restart. Source audio retained.",
                         })
                         event("processing_failure", level=logging.WARNING, lecture_id=directory.name,
                               operation="export_parts", status="interrupted")
+                    if session["processing_status"] in TRANSIENT_STATES:
+                        operation = session.get("active_operation") or {"probing": "probe", "processing": "normalize",
+                                     "planning_segments": "plan_segments", "exporting_segments": "export_parts",
+                                     "generating_manifests": "generate_manifests",
+                                     "generating_archives": "export_archives"}[session["processing_status"]]
+                        failure = {"probe": "probe_failed", "normalize": "processing_failed",
+                                   "plan_segments": "planning_failed", "export_parts": "export_failed",
+                                   "generate_manifests": "manifests_failed",
+                                   "export_archives": "archives_failed",
+                                   "prepare_results": "archives_failed"}[operation]
+                        save_state(application.state.settings, session, failure,
+                                   error="Processing was interrupted by server restart. Sources retained.",
+                                   operation=operation, retryable=True)
+                        event("processing_failure", level=logging.WARNING, lecture_id=directory.name,
+                              operation=operation, status="interrupted")
                 except Exception as exc:
                     event("processing_failure", level=logging.ERROR, lecture_id=directory.name,
                           operation="restart_recovery", error_type=type(exc).__name__)
@@ -138,7 +155,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             with processing_job("prepare_results", lecture_id), START_METADATA_LOCK:
                 current_settings = application.state.settings
-                return prepare_results(current_settings, read_session(current_settings, lecture_id))
+                session = read_session(current_settings, lecture_id)
+                running = save_state(current_settings, session, "generating_archives", operation="prepare_results")
+                try:
+                    result = prepare_results(current_settings, running)
+                except Exception:
+                    save_state(current_settings, session, "archives_failed",
+                               error="Download preparation failed. Sources retained; check local logs and retry.",
+                               operation="prepare_results", retryable=True)
+                    raise
+                save_state(current_settings, session, "ready")
+                return result
         except OSError as exc:
             raise UploadError(503, "Downloads could not be prepared. Check local storage; sources retained.") from exc
         finally:
@@ -208,6 +235,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with processing_job(operation, lecture_id) as outcome:
             current_settings = application.state.settings
             session = read_session(current_settings, lecture_id)
+            if session["processing_status"] == "probing":
+                raise UploadError(409, "Audio probing is still active. Try again when it finishes.")
             try:
                 publish(current_settings, session, {"status": "running", "success": False, "error": None})
                 # Use the previous snapshot for established export reuse behavior.
@@ -224,9 +253,98 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             outcome.update(success=bool(result.get("success")), status=result.get("status", "failed"))
             return saved
 
+    def run_probe(lecture_id):
+        current_settings = application.state.settings
+        session = read_session(current_settings, lecture_id)
+        with processing_job("probe_audio", lecture_id) as outcome:
+            save_state(current_settings, session, "probing", operation="probe")
+            try:
+                result = probe_audio(current_settings, session)
+            except Exception:
+                result = {"status": "failed", "success": False, "media_metadata": None,
+                          "error": "Audio probe failed. Original retained; check local logs and retry."}
+            saved = save_probe(current_settings, session, result)
+            outcome.update(success=bool(result.get("success")), status=result.get("status", "failed"))
+            return saved
+
+    def run_generated(lecture_id, operation, running, completed, failed, generate):
+        current_settings = application.state.settings
+        with processing_job(operation, lecture_id), START_METADATA_LOCK:
+            session = read_session(current_settings, lecture_id)
+            started = save_state(current_settings, session, running, operation=operation)
+            try:
+                result = generate(current_settings, started)
+            except Exception:
+                save_state(current_settings, session, failed,
+                           error="Generation failed. Sources retained; check local logs and retry.",
+                           operation=operation, retryable=True)
+                raise
+            save_state(current_settings, session, completed)
+            return result
+
     @application.get("/api/lectures/{lecture_id}")
     def lecture(lecture_id: str):
         return read_session(application.state.settings, lecture_id)
+
+    @application.post("/api/lectures/{lecture_id}/retry")
+    def retry(lecture_id: str):
+        lock = application.state.processing_lock
+        if not lock.acquire(blocking=False):
+            raise UploadError(409, "Another processing request is active. Try again when it finishes.")
+        try:
+            session = read_session(application.state.settings, lecture_id)
+            if not session["retryable"]:
+                raise UploadError(409, "This lecture has no interrupted or failed operation to retry.")
+            operation = session["failed_operation"]
+            if operation == "probe":
+                return run_probe(lecture_id)
+            if operation == "normalize":
+                return run_audio_job(lecture_id, operation, normalize_audio, save_processing)
+            if operation == "plan_segments":
+                return run_audio_job(lecture_id, operation, analyze_segmentation, save_segmentation)
+            if operation == "export_parts":
+                return run_audio_job(lecture_id, operation, export_audio_parts, save_exports)
+            if operation == "generate_manifests":
+                return run_generated(lecture_id, operation, "generating_manifests",
+                                     "manifests_ready", "manifests_failed", generate_manifests)
+            if operation == "export_archives":
+                return run_generated(lecture_id, operation, "generating_archives",
+                                     "ready", "archives_failed", export_archives)
+            if operation == "prepare_results":
+                current_settings = application.state.settings
+                with processing_job(operation, lecture_id), START_METADATA_LOCK:
+                    running = save_state(current_settings, session, "generating_archives", operation=operation)
+                    try:
+                        result = prepare_results(current_settings, running)
+                    except Exception:
+                        save_state(current_settings, session, "archives_failed",
+                                   error="Download preparation failed. Sources retained; check local logs and retry.",
+                                   operation=operation, retryable=True)
+                        raise
+                    save_state(current_settings, session, "ready")
+                    return result
+            raise UploadError(409, "The failed operation cannot be retried automatically.")
+        except OSError as exc:
+            raise UploadError(503, "Retry could not access local storage. Sources retained.") from exc
+        finally:
+            lock.release()
+
+    @application.post("/api/lectures/{lecture_id}/restart-processing")
+    def restart_processing(lecture_id: str):
+        """Start a fresh normalization run; existing originals and runs stay intact."""
+        lock = application.state.processing_lock
+        if not lock.acquire(blocking=False):
+            raise UploadError(409, "Another processing request is active. Try again when it finishes.")
+        try:
+            session = read_session(application.state.settings, lecture_id)
+            probe = session.get("audio_probe")
+            if not isinstance(probe, dict) or not probe.get("success"):
+                raise UploadError(409, "A successful audio probe is required before restarting processing.")
+            return run_audio_job(lecture_id, "normalize", normalize_audio, save_processing)
+        except OSError as exc:
+            raise UploadError(503, "Processing could not access local storage. Original retained.") from exc
+        finally:
+            lock.release()
 
     @application.patch("/api/lectures/{lecture_id}/audio-start-time")
     def update_audio_start_time(lecture_id: str, payload: AudioStartTimeUpdate):
@@ -329,10 +447,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not lock.acquire(blocking=False):
             raise UploadError(409, "Another audio processing request is active. Generate manifests when it finishes.")
         try:
-            # Serialize with upload probe publication as well as audio/clock edits.
-            with processing_job("generate_manifests", lecture_id), START_METADATA_LOCK:
-                current_settings = application.state.settings
-                return generate_manifests(current_settings, read_session(current_settings, lecture_id))
+            return run_generated(lecture_id, "generate_manifests", "generating_manifests",
+                                 "manifests_ready", "manifests_failed", generate_manifests)
         except OSError as exc:
             raise UploadError(503, "Manifest files could not be published. Check local storage.") from exc
         finally:
@@ -358,9 +474,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not lock.acquire(blocking=False):
             raise UploadError(409, "Another processing request is active. Export archives when it finishes.")
         try:
-            with processing_job("export_archives", lecture_id), START_METADATA_LOCK:
-                current_settings = application.state.settings
-                return export_archives(current_settings, read_session(current_settings, lecture_id))
+            return run_generated(lecture_id, "export_archives", "generating_archives",
+                                 "ready", "archives_failed", export_archives)
         except OSError as exc:
             raise UploadError(503, "Archives could not be published. Check local storage; sources retained.") from exc
         finally:
