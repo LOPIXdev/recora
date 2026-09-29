@@ -22,8 +22,9 @@ are computed on the master audio timeline and assigned to current exported audio
 parts with explicit primary ownership and local times. Step 4.1 generates versioned
 lecture and part-scoped JSON/Markdown manifests. Step 4.2 assembles byte-verified
 part directories for manual ChatGPT upload. Step 4.3 adds deterministic part ZIPs
-and a full current-lecture archive. Automatic clock calibration, OCR and the final
-mobile results/download UI remain deferred.
+and a full current-lecture archive. Step 4.4 adds a compact mobile results page
+with lecture-scoped audio, manifest, visual and ZIP downloads. Automatic clock
+calibration and OCR remain deferred.
 
 ## Run on Windows
 
@@ -45,6 +46,9 @@ To launch without the script:
 ```
 
 - [Recora upload page](http://127.0.0.1:8000/) is the main local UI.
+- Lecture results: `http://127.0.0.1:8000/lectures/<lecture_id>`; use the
+  **Lecture results** link after loading/uploading a lecture. See
+  [results workflow and iPhone checks](docs/RESULTS_PAGE.md).
 - [Health](http://127.0.0.1:8000/health) returns `{"status":"ok","app":"recora"}`.
 - [System diagnostics](http://127.0.0.1:8000/api/system/status) checks Python,
   both audio tools, their versions, and actual data-directory writes.

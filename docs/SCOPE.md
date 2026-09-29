@@ -32,12 +32,14 @@
   to the original recording.
 - Provide a small mobile-first web UI using FastAPI and plain HTML/CSS/JavaScript,
   served by Uvicorn on Windows.
+- Provide a compact processed-lecture results page with verified local part
+  downloads, full archive, warnings and an expandable visual timeline.
 
 ## Explicitly out of scope
 
 - Transcription engines, transcripts, AI analysis, and any AI model calls.
 - ChatGPT/OpenAI API, Notion API, or other external service integrations.
-- Image conversion, OCR, automatic clock calibration, and the final mobile results UI.
+- Image conversion, OCR, and automatic clock calibration.
 - Databases, Docker, authentication, accounts, and multi-user operation.
 - Cloud deployment, Cloudflare configuration, and remote access setup.
 - React, Vue, Angular, Next.js, or another SPA framework.
@@ -161,6 +163,11 @@ session and visual alignment metadata, current packages and a factual README.
 Fixed member paths/order/timestamps/permissions and stored ZIP entries make
 rebuilds reproducible. Fresh immutable runs preserve previous ZIPs; publication
 requires complete-set and source/hash verification. No temporary files, caches,
-repository files, secrets or unrelated lectures enter the ZIPs. Final results/
-download UI is deferred. There is no ChatGPT API, browser upload automation or
+repository files, secrets or unrelated lectures enter the ZIPs.
+Step 4.4 adds the local results page and fixed-kind audio/manifest/ZIP/visual
+downloads. Preparing downloads reuses the completed package/archive generators
+and publishes a separate index without editing session or media. Stale timing
+or export inputs require rebuilding; missing/changed files return controlled
+errors. The compact page has large touch targets and expandable warnings,
+timeline and visual files. There is no ChatGPT API, browser upload automation or
 cloud upload.

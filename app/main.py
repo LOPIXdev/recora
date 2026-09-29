@@ -22,6 +22,7 @@ from app.manifests import generate_manifests
 from app.storage import START_METADATA_LOCK
 from app.packages import assemble_packages
 from app.archives import export_archives
+from app.results import prepare_results, results_view, download_result
 
 
 class AudioStartTimeUpdate(BaseModel):
@@ -84,6 +85,53 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.get("/", include_in_schema=False)
     def home():
         return FileResponse(static_root / "index.html", headers={"Cache-Control": "no-cache"})
+
+    @application.get("/lectures/{lecture_id}", include_in_schema=False)
+    def results_page(lecture_id: str):
+        read_session(application.state.settings, lecture_id)
+        return FileResponse(static_root / "results.html", headers={"Cache-Control": "no-store"})
+
+    @application.get("/api/lectures/{lecture_id}/results")
+    def results_status(lecture_id: str):
+        try:
+            current_settings = application.state.settings
+            return JSONResponse(results_view(current_settings, read_session(current_settings, lecture_id)),
+                                headers={"Cache-Control": "no-store"})
+        except OSError as exc:
+            raise UploadError(503, "Lecture downloads are unavailable. Check local storage.") from exc
+
+    @application.post("/api/lectures/{lecture_id}/prepare-results")
+    def prepare_downloads(lecture_id: str):
+        lock = application.state.processing_lock
+        if not lock.acquire(blocking=False):
+            raise UploadError(409, "Another processing request is active. Prepare downloads when it finishes.")
+        try:
+            with START_METADATA_LOCK:
+                current_settings = application.state.settings
+                return prepare_results(current_settings, read_session(current_settings, lecture_id))
+        except OSError as exc:
+            raise UploadError(503, "Downloads could not be prepared. Check local storage; sources retained.") from exc
+        finally:
+            lock.release()
+
+    def result_response(lecture_id, result_id, index, kind, visual_id=None):
+        path, media_type, filename = download_result(application.state.settings, lecture_id, result_id, index, kind, visual_id)
+        return FileResponse(path, media_type=media_type, filename=filename,
+                            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    @application.get("/api/lectures/{lecture_id}/results/{result_id}/full-archive")
+    def full_archive_download(lecture_id: str, result_id: str):
+        return result_response(lecture_id, result_id, None, "full-archive")
+
+    @application.get("/api/lectures/{lecture_id}/results/{result_id}/parts/{part_index}/visuals/{visual_id}")
+    def result_visual(lecture_id: str, result_id: str, part_index: int, visual_id: str):
+        return result_response(lecture_id, result_id, part_index, "visual", visual_id)
+
+    @application.get("/api/lectures/{lecture_id}/results/{result_id}/parts/{part_index}/{kind}")
+    def result_download(lecture_id: str, result_id: str, part_index: int, kind: str):
+        if kind not in {"audio", "manifest", "manifest-json", "zip"}:
+            raise UploadError(404, "Lecture download not found.")
+        return result_response(lecture_id, result_id, part_index, kind)
 
     @application.exception_handler(UploadError)
     async def upload_error(request: Request, exc: UploadError):

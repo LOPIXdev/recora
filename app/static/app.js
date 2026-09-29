@@ -114,6 +114,8 @@
     normalizeButton.disabled = !(probe && probe.success);
     document.getElementById("lecture-status").href = `/api/lectures/${encodeURIComponent(session.lecture_id)}`;
     document.getElementById("preview-link").href = `/?lecture=${encodeURIComponent(session.lecture_id)}`;
+    document.getElementById("results-link").href = `/lectures/${encodeURIComponent(session.lecture_id)}`;
+    document.getElementById("results-link").hidden = false;
     success.hidden = false;
     form.reset();
     date.value = localToday();

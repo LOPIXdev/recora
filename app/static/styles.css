@@ -81,3 +81,31 @@ footer { margin: 20px 0 0; text-align: center; color: #657166; font-size: 12px; 
 #visual-parts-table th, #visual-parts-table td { padding: .6rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--image-table-border); overflow-wrap: anywhere; min-width: 8rem; }
 #image-metadata-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
 #image-metadata-table th, #image-metadata-table td { padding: .6rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--image-table-border); overflow-wrap: anywhere; min-width: 8rem; }
+.results-page { max-width: 36rem; }
+.results-page .header { margin-bottom: 18px; }
+.results-page #lecture-heading { font-size: 19px; color: #263d31; overflow-wrap: anywhere; }
+.ready-state { font-weight: 650; }
+.results-page .is-ready { color: #254c3b; }
+.results-summary { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px; margin: 0 0 16px; }
+.results-summary > div { min-width: 0; border: 0; }
+.results-summary dd { font-weight: 650; font-variant-numeric: tabular-nums; }
+.part-card { padding: 20px; margin-top: 16px; }
+.part-card h2 { font-size: 18px; letter-spacing: .03em; }
+.part-range { margin: 8px 0 4px; font-size: 15px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.part-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 16px; }
+.download-action { display: flex; min-height: 48px; align-items: center; justify-content: center; padding: 12px; border-radius: 10px; background: #e6ece3; color: #263d31; font-size: 14px; font-weight: 650; text-align: center; text-decoration: none; overflow-wrap: anywhere; }
+.download-action.primary { color: #fff; background: #254c3b; }
+.download-action[aria-disabled="true"] { color: #637168; background: #edf0e9; }
+.zip-action { grid-column: 1 / -1; }
+.results-details { margin: 12px 0; }
+.results-details summary { min-height: 48px; padding: 12px 0; cursor: pointer; font-size: 15px; font-weight: 650; }
+.results-details ul { margin: 0; padding-left: 22px; font-size: 14px; overflow-wrap: anywhere; }
+#results-warnings { border-left: 3px solid #9a6c21; padding-left: 12px; color: #72501b; }
+.visual-download-list { list-style: none; padding: 0 !important; }
+.visual-download-list li { margin-bottom: 8px; }
+.visual-download-list .hint { display: block; margin: 4px 0; }
+.timeline-list li { margin: 8px 0; font-variant-numeric: tabular-nums; }
+.archive-area { margin: 20px 0 12px; }
+.archive-area .hint { margin-top: 8px; }
+#prepare-area button { margin: 12px 0 8px; }
+@media (max-width: 350px) { .part-actions { grid-template-columns: 1fr; } }

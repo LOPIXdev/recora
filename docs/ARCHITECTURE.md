@@ -5,8 +5,8 @@ Step 2.2 opt-in normalization, Step 2.3 quiet detection/boundary planning, and
 Step 2.4 verified overlapping audio-part exports, Step 3.1 image metadata, and
 Step 3.2 explicit recording start time, Step 3.3 manual photo-clock correction,
 Step 3.4 global image timestamps, Step 3.5 visual-to-part mapping, Step 4.1 manifests,
-Step 4.2 manual-upload package assembly and Step 4.3 deterministic ZIP export
-are implemented.
+Step 4.2 manual-upload package assembly, Step 4.3 deterministic ZIP export,
+and Step 4.4 local results/download UI are implemented.
 [SCOPE.md](SCOPE.md) defines the v1 responsibilities and invariants.
 
 ## Runtime and module boundaries
@@ -37,8 +37,15 @@ Keep these modules small and concrete:
 | `app/manifests.py` | Implemented: v1 factual JSON/Markdown projection, lecture/part scope, immutable manifest-only snapshots |
 | `app/packages.py` | Implemented: deterministic part packages, verified byte copies, exact membership and immutable complete-set publication |
 | `app/archives.py` | Implemented: allowlisted part/full ZIPs, fixed ZIP metadata, streamed media/hash verification and fresh complete-run publication |
+| `app/results.py` | Implemented: current-manifest results indices, compact status projection and fixed-kind lecture-scoped verified downloads |
 
 The UI uploads files, displays progress/errors, and lists verified part downloads.
+The dedicated `/lectures/{lecture_id}` results page uses plain static HTML/JS/CSS.
+An explicit prepare action reuses package/archive generation and publishes a
+separate immutable results index under `generated/results/<result_id>/results.json`.
+GET is read-only. Current manifest fingerprints reject downloads after timing or
+export changes; fixed server-side path construction and per-file hashes restrict
+downloads to the selected lecture. See [RESULTS_PAGE.md](RESULTS_PAGE.md).
 Routes resolve server-generated lecture/run/part IDs; they never accept arbitrary
 filesystem paths. Normalization uses FastAPI's existing threadpool with one active
 request guarded by an in-process lock shared with quiet analysis and exports. Status remains responsive and busy returns

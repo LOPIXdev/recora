@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f5ef">
+  <title>Recora — Lecture results</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/results.js" defer></script>
+</head>
+<body>
+  <main class="page results-page">
+    <header class="header">
+      <h1>RECORA<span class="brand-dot" aria-hidden="true">.</span></h1>
+      <p id="lecture-heading">Lecture results</p>
+      <p id="ready-state" class="ready-state" role="status" aria-live="polite">Loading…</p>
+    </header>
+    <noscript><p class="error">Enable JavaScript to view lecture downloads.</p></noscript>
+    <p id="results-error" class="error" role="alert" tabindex="-1" hidden></p>
+    <div id="results-content" hidden>
+      <dl class="results-summary" aria-label="Lecture summary">
+        <div><dt>Master duration</dt><dd id="master-duration"></dd></div>
+        <div><dt>Parts</dt><dd id="part-count"></dd></div>
+        <div><dt>Visuals</dt><dd id="visual-count"></dd></div>
+      </dl>
+      <details id="results-warnings" class="results-details" hidden>
+        <summary id="warnings-label">Warnings</summary>
+        <ul id="warning-list"></ul>
+      </details>
+      <div id="prepare-area">
+        <p id="results-message" class="hint"></p>
+        <button id="prepare-downloads" type="button">Prepare downloads</button>
+        <p class="hint">Creates part ZIPs and a full archive locally. Large lectures can take a moment.</p>
+      </div>
+      <section id="part-cards" aria-label="Part downloads"></section>
+      <details id="timeline-area" class="results-details">
+        <summary>Visual Timeline</summary>
+        <p class="hint">Global times on the original master recording.</p>
+        <ul id="results-timeline" class="timeline-list"></ul>
+      </details>
+      <section class="archive-area" aria-label="Full lecture archive">
+        <a id="full-archive" class="download-action primary" hidden>Download Full Archive</a>
+        <p id="archive-note" class="hint"></p>
+      </section>
+      <details id="rebuild-area" class="results-details" hidden>
+        <summary>Rebuild downloads</summary>
+        <button id="rebuild-downloads" type="button">Rebuild downloads</button>
+        <p class="hint">Creates a fresh archive set. Earlier files are retained.</p>
+      </details>
+    </div>
+    <a id="lecture-setup" class="status-link">Lecture setup →</a>
+    <footer>Local files. Original timeline.</footer>
+  </main>
+</body>
+</html>
