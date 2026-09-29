@@ -17,8 +17,9 @@ health/environment diagnostics, secure session uploads, read-only audio probing,
 opt-in conservative normalization, quiet-region detection, segmentation planning,
 verified overlapping audio-part exports, and metadata retrieval/downloads.
 An explicit recording start wall-clock time can be confirmed or corrected in the
-lecture UI, alongside a manual photo-clock correction in seconds. Image timing
-alignment, automatic clock calibration, OCR, and ZIP exports remain deferred.
+lecture UI, alongside a manual photo-clock correction in seconds. Image timestamps
+are computed on the master audio timeline. Image-to-part assignment, automatic
+clock calibration, OCR, and ZIP exports remain deferred.
 
 ## Run on Windows
 
@@ -664,6 +665,57 @@ Tests cover +3/−5/zero, persistence, noncumulative edits, known/unknown offset
 subseconds, date rollover, missing/invalid timestamps, unchanged originals/EXIF,
 start-time/segment/export preservation, legacy sessions, late probes, busy requests,
 invalid API input, and identical-save behavior.
+
+## Step 3.4: visual timeline on the master recording
+
+After confirming **Audio start time**, the lecture card shows a **Visual timeline**
+table with image, adjusted capture time, global audio time, and status. Clock/start
+edits refresh it immediately. The existing image metadata table keeps raw and
+adjusted times available alongside sources/warnings.
+
+```text
+adjusted_photo_time = raw_photo_capture_time + visual_clock_offset_seconds
+global_seconds = adjusted_photo_time - user_confirmed_audio_start_time
+```
+
+For start `10:01:00`, raw photo `10:13:31`, and correction `+3`, the adjusted time
+is `10:13:34` and the global audio timestamp is **754 seconds / 00:12:34**.
+Only a confirmed recording start is used; ffprobe creation-time candidates and
+estimated starts cannot establish it. The range uses the original audio probe's
+duration, independent of normalization, segmentation, codec padding, and overlaps.
+
+| Status | Meaning |
+| --- | --- |
+| `aligned` | Comparable timestamps and within `[0, original audio duration]` |
+| `before_audio` | Negative global time, retained without clamping |
+| `after_audio` | Beyond original audio end, retained without clamping |
+| `missing_capture_time` | No usable image capture time; manual timing needed |
+| `missing_audio_start` | Recording start is absent or unconfirmed |
+| `ambiguous_time` | Invalid datetime or incompatible known/unknown timezone information |
+| `missing_audio_duration` | Start/capture comparison is possible, but original end cannot be verified |
+
+Timezone-aware photo/start timestamps compare as absolute instants even with
+different offsets. Two timezone-unknown values compare as full local date/times
+with a visible warning: this assumes the devices use the same local clock basis.
+Their timezone remains unknown. Mixing an aware value and an unknown-zone value
+produces ambiguous_time; set an explicit recording-start offset only if known.
+Recorded dates handle midnight rollover; the app never wraps time-only subtraction
+or substitutes file mtime. Fractions remain in numeric seconds and display time.
+
+The upload/GET/start-edit/clock-edit responses expose `visual_timeline` with
+`inputs`, `aligned_count`, `status_counts`, and `visuals`. Each row preserves raw
+and adjusted capture values, `global_seconds`, `global_time`, status, warnings,
+and time_basis. Aligned rows sort chronologically; equal-time rows preserve upload
+order, and failures stay visible afterwards. A failed photo never blocks valid ones.
+Input revisions and original duration/source identify the calculation basis.
+Fresh results persist with uploads/probe publication and effective start/offset
+edits. GET rebuilds old or stale views without changing session files.
+
+Tests cover in-range/before/after/exact endpoints, missing/unconfirmed values,
+partial success and stable sorting, +3 correction, date/offset rollover, mixed and
+different known zones, local-clock assumptions, subseconds, missing duration,
+edit-driven recalculation, stale-session reads, persisted round trips, and unchanged
+media bytes/mtime. No new dependency, part ownership, image export, OCR, or AI is added.
 
 ## Tests
 

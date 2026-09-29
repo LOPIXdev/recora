@@ -75,5 +75,7 @@ footer { margin: 20px 0 0; text-align: center; color: #657166; font-size: 12px; 
 #audio-start-status { overflow-wrap: anywhere; }
 #visual-clock-form { margin: 24px 0; }
 #visual-clock-fields legend { margin-bottom: 16px; font-size: 20px; font-weight: 650; }
+#visual-timeline-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+#visual-timeline-table th, #visual-timeline-table td { padding: .6rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--image-table-border); overflow-wrap: anywhere; min-width: 8rem; }
 #image-metadata-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
 #image-metadata-table th, #image-metadata-table td { padding: .6rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--image-table-border); overflow-wrap: anywhere; min-width: 8rem; }

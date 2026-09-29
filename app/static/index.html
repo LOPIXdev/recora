@@ -116,6 +116,15 @@
           <tbody id="image-metadata-rows"></tbody>
         </table>
       </div>
+      <h3>Visual timeline</h3>
+      <p id="visual-timeline-status" role="status" aria-live="polite"></p>
+      <div class="image-table-scroll">
+        <table id="visual-timeline-table" hidden>
+          <caption class="visually-hidden">Image timestamps on the original audio timeline</caption>
+          <thead><tr><th scope="col">Image</th><th scope="col">Capture time (adjusted)</th><th scope="col">Global audio time</th><th scope="col">Status</th></tr></thead>
+          <tbody id="visual-timeline-rows"></tbody>
+        </table>
+      </div>
       <button id="normalize-button" type="button">Normalize audio</button>
       <p class="hint">Optional level adjustment. Originals and pauses stay preserved.</p>
       <a id="processed-download" class="status-link" hidden>Download processed audio →</a>

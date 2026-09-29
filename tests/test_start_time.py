@@ -162,8 +162,9 @@ class StartTimeTests(unittest.TestCase):
         response = self.update(session, {"time": "10:01:07", "timezone_offset": "+03:00"})
         self.assertEqual(response.status_code, 200)
         saved = response.json()
-        self.assertEqual({key: value for key, value in saved.items() if key != "audio_start_time"},
-                         {key: value for key, value in session.items() if key != "audio_start_time"})
+        changed = {"audio_start_time", "visual_timeline"}
+        self.assertEqual({key: value for key, value in saved.items() if key not in changed},
+                         {key: value for key, value in session.items() if key not in changed})
         self.assertEqual((original.read_bytes(), original.stat().st_mtime_ns), before)
         self.assertEqual(hashlib.sha256(original.read_bytes()).hexdigest(), session["uploaded_files"]["audio"]["sha256"])
         self.assertEqual(list(root.glob("processed/*")), [])

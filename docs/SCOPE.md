@@ -7,7 +7,9 @@
 - Store an explicit, user-confirmed recording start wall-clock time separately
   from untrusted media creation-time candidates and media-relative audio timing.
 - Store a manual integer photo-clock correction and separate raw/adjusted capture
-  timestamps, without mapping images to audio.
+  timestamps without changing EXIF or originals.
+- Compute image timestamps on the original master audio timeline using confirmed
+  recording start, with explicit range/ambiguity status and chronological preview.
 - Preserve the original audio bytes without modification or automatic deletion.
 - Inspect audio duration, streams, codec, and other technical properties using
   ffprobe/FFmpeg.
@@ -27,7 +29,7 @@
 
 - Transcription engines, transcripts, AI analysis, and any AI model calls.
 - ChatGPT/OpenAI API, Notion API, or other external service integrations.
-- Image conversion, OCR, photo-to-audio matching, and automatic clock calibration.
+- Image conversion, OCR, photo-to-part assignment, and automatic clock calibration.
 - Databases, Docker, authentication, accounts, and multi-user operation.
 - Cloud deployment, Cloudflare configuration, and remote access setup.
 - React, Vue, Angular, Next.js, or another SPA framework.
@@ -111,3 +113,13 @@ offset change recomputes corrected wall times and increments an input revision
 for future alignment invalidation. EXIF/raw metadata, original media, effective
 audio start time, and all audio timelines/exports remain unchanged. No image is
 assigned an audio timestamp or part in this step.
+
+Step 3.4 adds global image timing: adjusted capture time minus user-confirmed
+recording start. A separate visual_timeline retains raw/adjusted values, exact
+global seconds, display time, statuses, and warnings. Valid images sort
+chronologically while failed/out-of-range images remain visible without clamping.
+The original probe duration defines the audio range. Aware times compare as
+instants; two unknown-zone local times use an explicit same-clock-basis assumption;
+mixed known/unknown zones are ambiguous. Missing original duration cannot yield
+an aligned result. Timeline values recalculate from current inputs on edits/reads.
+No part assignment or media modification is implemented.

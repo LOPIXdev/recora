@@ -3,7 +3,8 @@
 Status: diagnostics, lecture uploads, the upload UI, Step 2.1 audio probing, and
 Step 2.2 opt-in normalization, Step 2.3 quiet detection/boundary planning, and
 Step 2.4 verified overlapping audio-part exports, Step 3.1 image metadata, and
-Step 3.2 explicit recording start time and Step 3.3 manual photo-clock correction
+Step 3.2 explicit recording start time, Step 3.3 manual photo-clock correction,
+and Step 3.4 global image timestamps
 are implemented.
 [SCOPE.md](SCOPE.md) defines the v1 responsibilities and invariants.
 
@@ -30,6 +31,7 @@ Keep these modules small and concrete:
 | `app/images.py` | Implemented: read-only JPEG/PNG/HEIF metadata, capture timestamp normalization, per-image diagnostics |
 | `app/start_time.py` | Implemented: separate recording wall-clock state, untrusted media candidates, manual confirmation/override/history |
 | `app/clock_offset.py` | Implemented: pure additive photo-clock correction; separate raw/adjusted wall times, no audio mapping |
+| `app/visual_timeline.py` | Implemented: pure adjusted capture minus confirmed start, master-range/status checks, chronological global image timing; no part assignment |
 
 The UI uploads files, displays progress/errors, and lists verified part downloads.
 Routes resolve server-generated lecture/run/part IDs; they never accept arbitrary
@@ -223,7 +225,47 @@ visual_clock_offset_revision before reuse; a mismatch invalidates that alignment
 This step creates no alignment outputs, audio-relative timestamp, part ownership,
 calibration, or audio processing trigger.
 
-### Audio pipeline
+### Global visual timeline (Step 3.4)
+
+`visual_timeline` is a separate derived session collection. Its formula is
+`global_seconds = (raw_photo_time + visual_clock_offset_seconds) - effective_audio_start`.
+Only `audio_start_time.status: user_confirmed` supplies a start; metadata
+candidates and reserved estimated values do not. Image corrections are rebuilt
+from raw image_metadata, so saved/stale corrections never accumulate or override
+raw timestamps. The original successful audio_probe.media_metadata.duration_seconds
+supplies the range, retaining its duration_source. Normalized copies, part durations,
+container start PTS, and export overlaps do not alter global image seconds.
+
+Records retain image_id/filename, raw_capture_time, adjusted_capture_time,
+global_seconds, global_time, status, time_basis, and warnings. Numeric seconds keep
+subseconds. Display is signed HH:MM:SS with fractional seconds when present;
+hours never wrap at 24. Boundaries are inclusive `[0, original_duration]`:
+negative values are before_audio, values greater than duration are after_audio.
+Out-of-range values stay numeric and are never clamped or reassigned. Missing
+photo time is missing_capture_time; unknown/unconfirmed recording start is
+missing_audio_start; malformed/mixed-zone timestamps are ambiguous_time.
+Unavailable/failed/nonfinite/nonpositive original duration yields
+missing_audio_duration for nonnegative calculations, retaining numeric seconds
+without certifying the range. A negative value remains before_audio even if
+duration is missing because the start boundary is sufficient to establish it.
+
+Two timezone-aware values compare as absolute instants, including different
+explicit offsets. Two timezone-unknown values subtract full local date/times,
+using an explicit same-local-clock-basis assumption recorded in warnings and
+`time_basis: local_wall_clock`; no timezone is invented. One aware and one unknown
+value cannot be compared safely and remains ambiguous. Date rollover follows
+recorded dates, never a time-of-day wrapping heuristic.
+
+Aligned rows sort by seconds with upload order as the deterministic tie-break;
+other rows remain visible afterwards in upload order. aligned_count/status_counts
+summarize partial success. Inputs record start/clock revisions and original
+duration/source. SessionWriter, probe publication, and start/offset edits persist
+fresh derived timelines. GET computes a fresh view for old/stale sessions without
+writing. This replaces future-only invalidation with deterministic recalculation
+for global timing, while part assignment remains deferred. No media I/O, audio
+processing, generic jobs, or new endpoint/dependency is needed.
+
+### Audio processing workflow
 
 1. Stream uploads into controlled staging storage with size limits. Reject unsafe
    filenames and unsupported media, probe the audio, then finalize the original

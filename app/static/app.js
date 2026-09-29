@@ -109,6 +109,7 @@
     showImages(session);
     showStartTime(session);
     showClockOffset(session);
+    showVisualTimeline(session);
     normalizeButton.disabled = !(probe && probe.success);
     document.getElementById("lecture-status").href = `/api/lectures/${encodeURIComponent(session.lecture_id)}`;
     document.getElementById("preview-link").href = `/?lecture=${encodeURIComponent(session.lecture_id)}`;
@@ -137,6 +138,27 @@
       const values = [image.original_filename || image.filename, time,
         adjusted || "Unavailable", image.capture_time_source || "None", warnings.join(" ") || "OK"];
       for (const value of values) {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        row.appendChild(cell);
+      }
+      body.appendChild(row);
+    }
+  }
+
+  function showVisualTimeline(session) {
+    const timeline = session.visual_timeline;
+    const rows = timeline && Array.isArray(timeline.visuals) ? timeline.visuals : [];
+    const body = document.getElementById("visual-timeline-rows");
+    body.replaceChildren();
+    document.getElementById("visual-timeline-table").hidden = !rows.length;
+    document.getElementById("visual-timeline-status").textContent = rows.length
+      ? `${timeline.aligned_count} aligned · ${rows.length - timeline.aligned_count} need attention · Aligned rows sorted by global audio time`
+      : "No image timestamps available.";
+    for (const visual of rows) {
+      const row = document.createElement("tr");
+      for (const value of [visual.filename, visual.adjusted_capture_time || visual.raw_capture_time || "Unavailable",
+        visual.global_time || "Unavailable", [visual.status, ...(visual.warnings || [])].join(" · ")]) {
         const cell = document.createElement("td");
         cell.textContent = value;
         row.appendChild(cell);
@@ -191,6 +213,7 @@
       if (!response.ok) throw new Error(typeof session.detail === "string" ? session.detail : "Invalid clock correction. Enter integer seconds.");
       showClockOffset(session);
       showImages(session);
+      showVisualTimeline(session);
     } catch (failure) {
       clockStatus.textContent = failure.message || "Clock correction could not be saved. Check lecture status before retrying.";
     } finally {
@@ -226,6 +249,7 @@
       const session = await response.json();
       if (!response.ok) throw new Error(typeof session.detail === "string" ? session.detail : "Invalid recording start. Check the time, date, and UTC offset.");
       showStartTime(session);
+      showVisualTimeline(session);
     } catch (failure) {
       startStatus.textContent = failure.message || "Recording start could not be saved. Check lecture status before retrying.";
     } finally {

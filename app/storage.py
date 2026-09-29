@@ -163,8 +163,8 @@ class SessionWriter:
         }
         from app.start_time import initial_start_time
         session["audio_start_time"] = initial_start_time(session)
-        from app.clock_offset import with_clock_correction
-        session = with_clock_correction(session)
+        from app.visual_timeline import with_visual_timeline
+        session = with_visual_timeline(session)
         pending = safe_path(self.root, "lectures", self.lecture_id, "session.pending.json")
         final = safe_path(self.root, "lectures", self.lecture_id, "session.json")
         with pending.open("x", encoding="utf-8") as stream:
@@ -209,8 +209,8 @@ def read_session(settings: Settings, lecture_id: str) -> dict:
         # Add a view for older sessions, without writing during a GET request.
         from app.start_time import initial_start_time
         session["audio_start_time"] = initial_start_time(session)
-    from app.clock_offset import with_clock_correction
-    return with_clock_correction(session)
+    from app.visual_timeline import with_visual_timeline
+    return with_visual_timeline(session)
 
 
 def save_probe(settings: Settings, session: dict, probe: dict) -> dict:
@@ -228,6 +228,8 @@ def _save_probe(settings: Settings, session: dict, probe: dict) -> dict:
                "errors": [] if probe["success"] else [probe["error"]]}
     from app.start_time import with_candidates
     updated["audio_start_time"] = with_candidates(updated)
+    from app.visual_timeline import with_visual_timeline
+    updated = with_visual_timeline(updated)
     pending = safe_path(settings.data_root, "lectures", session["lecture_id"], "probe.pending.json")
     final = safe_path(settings.data_root, "lectures", session["lecture_id"], "session.json")
     with pending.open("x", encoding="utf-8") as stream:
@@ -247,6 +249,8 @@ def save_audio_start_time(settings: Settings, lecture_id: str, time_value: str |
         updated = {**session, "audio_start_time": result}
         if session["audio_start_time"] == result:
             return updated
+        from app.visual_timeline import with_visual_timeline
+        updated = with_visual_timeline(updated)
         pending = safe_path(settings.data_root, "lectures", lecture_id, "start-time.pending.json")
         final = safe_path(settings.data_root, "lectures", lecture_id, "session.json")
         with pending.open("x", encoding="utf-8") as stream:
@@ -262,6 +266,8 @@ def save_visual_clock_offset(settings: Settings, lecture_id: str, seconds: int) 
     with START_METADATA_LOCK:
         session = read_session(settings, lecture_id)
         updated = user_clock_correction(session, seconds)
+        from app.visual_timeline import with_visual_timeline
+        updated = with_visual_timeline(updated)
         if updated == session:
             return updated
         pending = safe_path(settings.data_root, "lectures", lecture_id, "clock-offset.pending.json")

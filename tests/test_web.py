@@ -34,6 +34,9 @@ class WebTests(unittest.TestCase):
         self.assertIn('id="visual-clock-offset" type="number" step="1"', response.text)
         self.assertIn("Adjusted capture time", response.text)
         self.assertIn("raw photo time + correction", response.text)
+        self.assertIn('id="visual-timeline-table"', response.text)
+        self.assertIn('id="visual-timeline-rows"', response.text)
+        self.assertIn("Global audio time", response.text)
         for path, mime in (("/static/styles.css", "text/css"), ("/static/app.js", "javascript")):
             asset = self.client.get(path)
             self.assertEqual(asset.status_code, 200)
