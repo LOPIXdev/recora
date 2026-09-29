@@ -15,8 +15,10 @@ After initial setup, the normal start command is `C:\loxi\Recora\run_recora.bat`
 The launcher changes to its own repository directory and uses its own Python.
 You can run it from another working directory, or use Task Scheduler with that
 absolute launcher path. No environment activation or package installation occurs
-at startup. Keep one instance per data root; this is a foreground process, not an
-installed Windows service. There is no service registration or automatic retry.
+at startup. Keep one instance per data root; this launcher is a foreground
+process, not an installed Windows service. For windowless sign-in startup,
+retries and reversible task management, use
+[WINDOWS_AUTOSTART.md](WINDOWS_AUTOSTART.md).
 
 Equivalent command from the repository:
 
@@ -30,7 +32,8 @@ proxy-header trust. Default binding is **127.0.0.1:8000**. Open the
 existing workflow. Keep this loopback binding for a local tunnel proxy.
 See [CLOUDFLARE_TUNNEL.md](CLOUDFLARE_TUNNEL.md) for manual named tunnel setup
 and [CLOUDFLARE_ACCESS.md](CLOUDFLARE_ACCESS.md) for whole-hostname access control
-and iPhone login/denial checks. Windows autostart is a separate step.
+and iPhone login/denial checks. Recora-only login autostart is documented in
+[WINDOWS_AUTOSTART.md](WINDOWS_AUTOSTART.md).
 
 ## Configuration and storage
 
@@ -62,7 +65,8 @@ delete existing lectures. Stop the process before changing configuration.
 
 ## Logs
 
-Normal mode writes one JSON event per line to the console and `recora.log`.
+Normal mode writes one JSON event per line to the console (when present) and
+`recora.log`. The windowless scheduled mode uses the same rotating file log.
 Rotation retains `recora.log.1` through `.5`; default total retention is about
 30 MiB. Logs include startup/shutdown, accepted lecture IDs, processing
 start/completion/failure, completed archive generation and dependency failures.
@@ -121,6 +125,12 @@ Do not start a second instance while the first is shutting down. A force stop,
 power loss or Task Scheduler termination cannot guarantee a shutdown event;
 restart recovery handles existing running audio statuses. Configure scheduled
 launches to avoid overlapping instances. Configuration changes apply on restart.
+
+For a scheduled instance, use the Stop/Restart commands in
+[WINDOWS_AUTOSTART.md](WINDOWS_AUTOSTART.md). Task termination can force-stop an
+active operation; finish lecture work first. The normal Windows runner guards
+against a second instance for the same resolved data root. Disable/stop the task
+before running the separate development command below.
 
 ## Development mode
 

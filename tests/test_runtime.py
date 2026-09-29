@@ -2,6 +2,9 @@ import io
 import json
 import logging
 import os
+import subprocess
+import sys
+from contextlib import nullcontext
 from pathlib import Path
 import tempfile
 import unittest
@@ -10,9 +13,10 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from app.config import PROJECT_ROOT, Settings, load_settings
-from app.logging_setup import EventFormatter, configure_logging, event
+from app.logging_setup import BoundedFileHandler, EventFormatter, configure_logging, event
 from app.main import create_app
 from app.runtime import main
+from app.windows_instance import windows_instance
 from app.storage import read_session
 import test_archives
 from test_uploads import AUDIO, FIELDS
@@ -197,7 +201,8 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(blocked.read_text(), "existing content")
 
     def test_normal_runner_uses_configured_binding_one_worker_and_no_reload(self):
-        settings = Settings(host="127.0.0.1", port=8123)
+        settings = Settings(host="127.0.0.1", port=8123,
+                            data_root=self.settings.data_root, log_dir=self.settings.log_dir)
         with patch("app.runtime.load_settings", return_value=settings), \
              patch("app.runtime.configure_logging", return_value=[]), \
              patch("app.runtime.uvicorn.run") as run:
@@ -207,6 +212,58 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["workers"], 1)
         self.assertFalse(run.call_args.kwargs["reload"])
         self.assertFalse(run.call_args.kwargs["access_log"])
+
+    def test_duplicate_runner_does_not_open_logs_or_start_lecture_recovery(self):
+        with patch("app.runtime.load_settings", return_value=self.settings), \
+             patch("app.runtime.windows_instance", return_value=nullcontext(False)), \
+             patch("app.runtime.configure_logging") as logs, \
+             patch("app.runtime.create_app") as application, \
+             patch("app.runtime.uvicorn.run") as run, \
+             patch("sys.stderr", None):
+            self.assertEqual(main(), 0)
+        logs.assert_not_called()
+        application.assert_not_called()
+        run.assert_not_called()
+
+    def test_windowless_logging_writes_events_and_survives_file_write_failure(self):
+        self.start_logging()
+        with patch("sys.stderr", None):
+            handlers = configure_logging(self.settings)
+            self.addCleanup(lambda: [handler.close() for handler in handlers])
+            self.assertEqual(len(handlers), 1)
+            self.assertIsInstance(handlers[0], BoundedFileHandler)
+            event("startup", host="127.0.0.1", port=8000)
+            with patch.object(handlers[0].stream, "write", side_effect=OSError("private disk path")):
+                event("processing_failure", operation="normalize")
+            event("shutdown")
+        records = [json.loads(line) for line in (self.settings.log_dir / "recora.log").read_text().splitlines()]
+        self.assertEqual([record["event"] for record in records], ["startup", "shutdown"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows kernel mutex")
+    def test_windows_guard_blocks_second_process_and_allows_a_different_data_root(self):
+        code = ("from pathlib import Path; import sys; from app.windows_instance import windows_instance; "
+                "guard=windows_instance(Path(sys.argv[1])); "
+                "print(guard.__enter__()); guard.__exit__(None,None,None)")
+        with windows_instance(self.settings.data_root) as acquired:
+            self.assertTrue(acquired)
+            same = subprocess.run([sys.executable, "-c", code, str(self.settings.data_root).upper()],
+                                  cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=15, check=True)
+            other = subprocess.run([sys.executable, "-c", code, str(self.root / "other")],
+                                   cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=15, check=True)
+        self.assertEqual(same.stdout.strip(), "False")
+        self.assertEqual(other.stdout.strip(), "True")
+        with windows_instance(self.settings.data_root) as acquired:
+            self.assertTrue(acquired)
+
+    @unittest.skipUnless(os.name == "nt", "Windows kernel mutex")
+    def test_windows_guard_is_released_after_exit_without_cleanup(self):
+        code = ("from pathlib import Path; import os,sys; from app.windows_instance import windows_instance; "
+                "guard=windows_instance(Path(sys.argv[1])); "
+                "acquired=guard.__enter__(); os._exit(0 if acquired else 1)")
+        subprocess.run([sys.executable, "-c", code, str(self.settings.data_root)],
+                       cwd=PROJECT_ROOT, capture_output=True, timeout=15, check=True)
+        with windows_instance(self.settings.data_root) as acquired:
+            self.assertTrue(acquired)
 
 
 if __name__ == "__main__":

@@ -160,22 +160,11 @@ after installation, and the service can start independently at boot. See the
 [official Windows install command](https://developers.cloudflare.com/tunnel/get-started/)
 and [Windows service parameters](https://developers.cloudflare.com/tunnel/reference/run-parameters/).
 
-The connector service does not start Recora. For unattended origin startup,
-create a Windows Task Scheduler task under an account that can read the checkout
-and write its data/log roots:
-
-- Trigger: **At startup**, running whether the user is logged on or not.
-- Action program: `C:\Windows\System32\cmd.exe`.
-- Arguments: `/d /c "C:\loxi\Recora\run_recora.bat"`.
-- Start in: `C:\loxi\Recora`.
-- If already running: **Do not start a new instance**. Disable the default
-  **Stop the task if it runs longer than** limit for this long-running process.
-
-Supply any Windows account credentials only in Task Scheduler. Configure
-absolute FFmpeg/ffprobe paths for that account as described in the run guide.
-Do not run a second manual origin alongside the scheduled instance. After
-reboot, check both services: a connected tunnel can still return 502 if Recora
-has not started. Test startup under the actual task account before relying on it.
+The connector service does not start Recora. Use the separate
+[Recora Windows autostart guide](WINDOWS_AUTOSTART.md) for its current-user sign-in
+task, windowless venv interpreter and duplicate protection. That step changes
+Recora only; it does not configure cloudflared autostart. A connected tunnel can
+still return 502 if its local origin has not started.
 
 ## 5. Publish the hostname — user DNS/route action
 

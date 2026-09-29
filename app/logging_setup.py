@@ -39,16 +39,20 @@ class EventFormatter(logging.Formatter):
 class BoundedFileHandler(RotatingFileHandler):
     def handleError(self, record):
         # Disk/rotation failures must not dump logging tracebacks or source paths.
-        sys.stderr.write(json.dumps({"timestamp": datetime.now(timezone.utc).isoformat(),
-                                    "level": "CRITICAL", "event": "critical_dependency_failure",
-                                    "dependency": "logging"}) + "\n")
+        if sys.stderr is not None:
+            sys.stderr.write(json.dumps({"timestamp": datetime.now(timezone.utc).isoformat(),
+                                        "level": "CRITICAL", "event": "critical_dependency_failure",
+                                        "dependency": "logging"}) + "\n")
 
 
 def configure_logging(settings: Settings):
     """Called once by the normal runner, before application startup."""
-    console = logging.StreamHandler()
-    console.setFormatter(EventFormatter())
-    handlers = [console]
+    handlers = []
+    # pythonw.exe has no console streams; file logging remains identical.
+    if sys.stderr is not None:
+        console = logging.StreamHandler()
+        console.setFormatter(EventFormatter())
+        handlers.append(console)
     try:
         settings.log_dir.mkdir(parents=True, exist_ok=True)
         path = safe_path(settings.log_dir, "recora.log")

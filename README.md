@@ -45,8 +45,11 @@ For deployment preparation, see
 setup, private credential handling and verification with the same loopback origin.
 Then follow [Cloudflare Access](docs/CLOUDFLARE_ACCESS.md) for an exact-account
 allow policy, whole-hostname protection and iPhone/private-browser checks.
-Account/domain and Access dashboard actions remain manual user steps; Windows
-autostart is deferred.
+Account/domain and Access dashboard actions remain manual user steps. For
+windowless Recora startup at Windows sign-in, see
+[Windows autostart](docs/WINDOWS_AUTOSTART.md), including registration, reversible
+task management, duplicate prevention and reboot checks. Cloudflared autostart
+is outside that step.
 Activation is optional; all commands use the virtual environment directly.
 To launch without the script:
 
