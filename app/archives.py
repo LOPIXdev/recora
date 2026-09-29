@@ -9,6 +9,7 @@ from uuid import uuid4
 import zipfile
 
 from app.config import Settings
+from app.logging_setup import event
 from app.manifests import build_manifest, render_manifest_md, serialize_manifest, TIMESTAMP_SEMANTICS
 from app.normalization import file_hash
 from app.packages import assemble_packages, visual_filename, _verify_media
@@ -227,6 +228,8 @@ def export_archives(settings: Settings, session: dict) -> dict:
                 _verify_media(entry.source, entry.sha256, entry.size)
     final = safe_path(parent, run_id)
     pending.rename(final)
+    event("archive_generation", lecture_id=session["lecture_id"], run_id=run_id,
+          status="completed", archive_count=len(results))
     directory = f"generated/archives/{run_id}"
     return {"lecture_id": session["lecture_id"], "run_id": run_id, "directory": directory,
             "archives": [{**record, "path": f"{directory}/{record['filename']}"} for record in results]}

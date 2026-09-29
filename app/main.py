@@ -3,6 +3,7 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Lock
+import logging
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -10,7 +11,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import Settings, load_settings
-from app.diagnostics import data_status, system_status
+from app.diagnostics import system_status
+from app.logging_setup import event, processing_job
 from app.storage import LECTURE_ID, UploadError, read_session, safe_path, save_processing, save_segmentation, save_exports
 from app.audio import analyze_segmentation
 from app.normalization import normalize_audio, file_hash
@@ -39,18 +41,36 @@ class VisualClockOffsetUpdate(BaseModel):
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    def check_readiness(application):
+        checks = system_status(application.state.settings)
+        failed = {name for name, ready in (
+            ("python", checks["python"]["supported"]),
+            ("ffmpeg", checks["ffmpeg"]["available"]),
+            ("ffprobe", checks["ffprobe"]["available"]),
+            ("data", checks["data"]["writable"]),
+        ) if not ready}
+        previous = getattr(application.state, "failed_dependencies", set())
+        for name in sorted(failed - previous):
+            event("critical_dependency_failure", level=logging.ERROR, dependency=name)
+        application.state.failed_dependencies = failed
+        return checks
+
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         application.state.settings = settings if settings is not None else load_settings()
         # Keep diagnostics reachable even when data permissions need attention.
-        data_status(application.state.settings.data_root)
+        checks = check_readiness(application)
+        event("startup", host=application.state.settings.host, port=application.state.settings.port,
+              status=checks["status"])
         application.state.processing_lock = Lock()
         # A local worker cannot survive restart. Never silently resume or claim
         # success for a previously running normalization request.
         try:
             lectures = safe_path(application.state.settings.data_root, "lectures")
             directories = list(lectures.iterdir()) if lectures.is_dir() else []
-        except (UploadError, OSError):
+        except (UploadError, OSError) as exc:
+            event("critical_dependency_failure", level=logging.ERROR,
+                  dependency="lecture_recovery", error_type=type(exc).__name__)
             directories = []
         for directory in directories:
             if LECTURE_ID.fullmatch(directory.name):
@@ -62,21 +82,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             **processing, "status": "interrupted", "success": False,
                             "error": "Audio processing was interrupted by server restart. Original retained.",
                         })
+                        event("processing_failure", level=logging.WARNING, lecture_id=directory.name,
+                              operation="normalize", status="interrupted")
                     analysis = session.get("audio_segmentation")
                     if isinstance(analysis, dict) and analysis.get("status") == "running":
                         session = save_segmentation(application.state.settings, session, {
                             **analysis, "status": "interrupted", "success": False,
                             "error": "Quiet analysis was interrupted by server restart. Audio retained.",
                         })
+                        event("processing_failure", level=logging.WARNING, lecture_id=directory.name,
+                              operation="plan_segments", status="interrupted")
                     exports = session.get("audio_exports")
                     if isinstance(exports, dict) and exports.get("status") == "running":
                         save_exports(application.state.settings, session, {
                             **exports, "status": "interrupted", "success": False,
                             "error": "Audio part export was interrupted by server restart. Source audio retained.",
                         })
-                except (UploadError, OSError):
-                    pass
-        yield
+                        event("processing_failure", level=logging.WARNING, lecture_id=directory.name,
+                              operation="export_parts", status="interrupted")
+                except Exception as exc:
+                    event("processing_failure", level=logging.ERROR, lecture_id=directory.name,
+                          operation="restart_recovery", error_type=type(exc).__name__)
+        try:
+            yield
+        finally:
+            event("shutdown")
 
     application = FastAPI(title="Recora", lifespan=lifespan)
     static_root = Path(__file__).resolve().parent / "static"
@@ -106,7 +136,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not lock.acquire(blocking=False):
             raise UploadError(409, "Another processing request is active. Prepare downloads when it finishes.")
         try:
-            with START_METADATA_LOCK:
+            with processing_job("prepare_results", lecture_id), START_METADATA_LOCK:
                 current_settings = application.state.settings
                 return prepare_results(current_settings, read_session(current_settings, lecture_id))
         except OSError as exc:
@@ -141,9 +171,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def health():
         return {"status": "ok", "app": "recora"}
 
+    @application.get("/ready")
+    def ready():
+        checks = check_readiness(application)
+        available = checks["status"] == "ok"
+        return JSONResponse({"status": "ready" if available else "not_ready", "app": "recora",
+                             "checks": {"python": checks["python"]["supported"],
+                                        "ffmpeg": checks["ffmpeg"]["available"],
+                                        "ffprobe": checks["ffprobe"]["available"],
+                                        "data": checks["data"]["writable"]}},
+                            status_code=200 if available else 503,
+                            headers={"Cache-Control": "no-store"})
+
     @application.get("/api/system/status")
     def status():
-        return system_status(application.state.settings)
+        return check_readiness(application)
 
     @application.post("/api/lectures", status_code=201, openapi_extra={
         "requestBody": {
@@ -161,6 +203,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     })
     async def upload_lecture(request: Request):
         return await receive_lecture(request, application.state.settings)
+
+    def run_audio_job(lecture_id, operation, generate, publish):
+        with processing_job(operation, lecture_id) as outcome:
+            current_settings = application.state.settings
+            session = read_session(current_settings, lecture_id)
+            try:
+                publish(current_settings, session, {"status": "running", "success": False, "error": None})
+                # Use the previous snapshot for established export reuse behavior.
+                result = generate(current_settings, session)
+                saved = publish(current_settings, session, result)
+            except Exception:
+                try:
+                    publish(current_settings, session, {"status": "failed", "success": False,
+                            "error": "Lecture operation failed. Sources retained; check local logs and retry."})
+                except Exception as exc:
+                    event("critical_dependency_failure", level=logging.ERROR,
+                          dependency="processing_metadata", error_type=type(exc).__name__)
+                raise
+            outcome.update(success=bool(result.get("success")), status=result.get("status", "failed"))
+            return saved
 
     @application.get("/api/lectures/{lecture_id}")
     def lecture(lecture_id: str):
@@ -200,11 +262,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not lock.acquire(blocking=False):
             raise UploadError(409, "Another audio processing request is active. Try again when it finishes.")
         try:
-            current_settings = application.state.settings
-            session = read_session(current_settings, lecture_id)
-            session = save_processing(current_settings, session, {"status": "running", "success": False, "error": None})
-            processing = normalize_audio(current_settings, session)
-            return save_processing(current_settings, session, processing)
+            return run_audio_job(lecture_id, "normalize", normalize_audio, save_processing)
         except OSError as exc:
             raise UploadError(503, "Processing metadata could not be saved. Original retained; check local storage.") from exc
         finally:
@@ -242,11 +300,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not lock.acquire(blocking=False):
             raise UploadError(409, "Another audio processing request is active. Try again when it finishes.")
         try:
-            current_settings = application.state.settings
-            session = read_session(current_settings, lecture_id)
-            session = save_segmentation(current_settings, session, {
-                "status": "running", "success": False, "error": None})
-            return save_segmentation(current_settings, session, analyze_segmentation(current_settings, session))
+            return run_audio_job(lecture_id, "plan_segments", analyze_segmentation, save_segmentation)
         except OSError as exc:
             raise UploadError(503, "Segmentation metadata could not be saved. Audio retained; check local storage.") from exc
         finally:
@@ -258,12 +312,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not lock.acquire(blocking=False):
             raise UploadError(409, "Another audio processing request is active. Try again when it finishes.")
         try:
-            current_settings = application.state.settings
-            session = read_session(current_settings, lecture_id)
-            save_exports(current_settings, session, {"status": "running", "success": False, "error": None})
-            # Retain the previous completed result for idempotent reuse.
-            result = export_audio_parts(current_settings, session)
-            return save_exports(current_settings, session, result)
+            return run_audio_job(lecture_id, "export_parts", export_audio_parts, save_exports)
         except OSError as exc:
             raise UploadError(503, "Export metadata could not be saved. Source retained; check local storage.") from exc
         finally:
@@ -281,7 +330,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise UploadError(409, "Another audio processing request is active. Generate manifests when it finishes.")
         try:
             # Serialize with upload probe publication as well as audio/clock edits.
-            with START_METADATA_LOCK:
+            with processing_job("generate_manifests", lecture_id), START_METADATA_LOCK:
                 current_settings = application.state.settings
                 return generate_manifests(current_settings, read_session(current_settings, lecture_id))
         except OSError as exc:
@@ -295,7 +344,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not lock.acquire(blocking=False):
             raise UploadError(409, "Another processing request is active. Assemble packages when it finishes.")
         try:
-            with START_METADATA_LOCK:
+            with processing_job("assemble_packages", lecture_id), START_METADATA_LOCK:
                 current_settings = application.state.settings
                 return assemble_packages(current_settings, read_session(current_settings, lecture_id))
         except OSError as exc:
@@ -309,7 +358,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not lock.acquire(blocking=False):
             raise UploadError(409, "Another processing request is active. Export archives when it finishes.")
         try:
-            with START_METADATA_LOCK:
+            with processing_job("export_archives", lecture_id), START_METADATA_LOCK:
                 current_settings = application.state.settings
                 return export_archives(current_settings, read_session(current_settings, lecture_id))
         except OSError as exc:

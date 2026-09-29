@@ -12,6 +12,15 @@ and Step 4.4 local results/download UI are implemented.
 ## Runtime and module boundaries
 
 One local Uvicorn process serves a FastAPI application and static HTML/CSS/JS.
+Step 5.1 adds `app/runtime.py` as the normal Windows process entry point. It
+loads validated host/port and resolved data/log paths, uses one worker without
+reload, and configures bounded JSON console/file events in `app/logging_setup.py`.
+The default log budget is six files of 5 MiB each, outside lecture archives.
+Startup checks dependencies while keeping diagnostics/UI reachable if audio tools
+are missing. `/health` retains its liveness contract; `/ready` rechecks tools and
+storage and returns 200/503. Unexpected audio-job failures persist failed metadata
+when storage permits and always release the processing lock. Restart recovery and
+graceful shutdown emit safe events. See [RUNNING_WINDOWS.md](RUNNING_WINDOWS.md).
 Default binding is `127.0.0.1`; the mobile-first layout does not imply LAN exposure.
 One lecture contains one audio upload and optional photos. Photos are stored
 unchanged; their headers/EXIF are inspected without pixel decoding or conversion.

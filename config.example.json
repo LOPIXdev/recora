@@ -1,5 +1,10 @@
 {
   "data_root": "./data",
+  "host": "127.0.0.1",
+  "port": 8000,
+  "log_dir": "./logs",
+  "log_max_bytes": 5242880,
+  "log_backup_count": 5,
   "ffmpeg_path": "ffmpeg",
   "ffprobe_path": "ffprobe",
   "max_audio_bytes": 1073741824,

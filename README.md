@@ -36,13 +36,15 @@ py -3 -m venv .venv
 .\run_recora.bat
 ```
 
-The launcher uses the repository's virtual environment and binds to
-`127.0.0.1:8000`. It does not install Python packages or system tools.
+The launcher uses the repository's virtual environment and defaults to
+`127.0.0.1:8000`, with configurable host/port, one worker, no reload, and rotating
+JSON logs. See [Running on Windows](docs/RUNNING_WINDOWS.md) for settings,
+readiness, log retention, and stop/restart procedures. It does not install packages or system tools.
 Activation is optional; all commands use the virtual environment directly.
 To launch without the script:
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m app.runtime
 ```
 
 - [Recora upload page](http://127.0.0.1:8000/) is the main local UI.
@@ -50,6 +52,8 @@ To launch without the script:
   **Lecture results** link after loading/uploading a lecture. See
   [results workflow and iPhone checks](docs/RESULTS_PAGE.md).
 - [Health](http://127.0.0.1:8000/health) returns `{"status":"ok","app":"recora"}`.
+- [Readiness](http://127.0.0.1:8000/ready) returns HTTP 200 when dependencies and
+  storage are ready, or HTTP 503 with safe boolean checks.
 - [System diagnostics](http://127.0.0.1:8000/api/system/status) checks Python,
   both audio tools, their versions, and actual data-directory writes.
 - [API documentation](http://127.0.0.1:8000/docs) describes the endpoints and upload fields.

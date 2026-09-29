@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import json
 import math
+import ipaddress
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -11,6 +12,11 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 @dataclass(frozen=True)
 class Settings:
     data_root: Path = PROJECT_ROOT / "data"
+    host: str = "127.0.0.1"
+    port: int = 8000
+    log_dir: Path = PROJECT_ROOT / "logs"
+    log_max_bytes: int = 5 * 1024 * 1024
+    log_backup_count: int = 5
     ffmpeg_path: str = "ffmpeg"
     ffprobe_path: str = "ffprobe"
     max_audio_bytes: int = 1024 * 1024 * 1024
@@ -25,6 +31,32 @@ class Settings:
     overlap_seconds: float = 5.0
 
     def __post_init__(self):
+        for key in ("data_root", "log_dir"):
+            path = Path(getattr(self, key))
+            if path.drive and not path.is_absolute():
+                raise ValueError("Drive-relative paths are not supported.")
+            object.__setattr__(self, key, (path if path.is_absolute() else PROJECT_ROOT / path).resolve())
+        for key in ("ffmpeg_path", "ffprobe_path"):
+            value = getattr(self, key)
+            if not isinstance(value, str) or not value.strip() or "\x00" in value:
+                raise ValueError("Tool settings must be nonempty path strings.")
+            if "/" in value or "\\" in value or Path(value).drive:
+                path = Path(value)
+                if path.drive and not path.is_absolute():
+                    raise ValueError("Drive-relative paths are not supported.")
+                object.__setattr__(self, key, str((path if path.is_absolute() else PROJECT_ROOT / path).resolve()))
+        if not isinstance(self.host, str):
+            raise ValueError("host must be an explicit IP address.")
+        try:
+            ipaddress.ip_address(self.host)
+        except (ValueError, TypeError) as exc:
+            raise ValueError("host must be an explicit IP address; use 127.0.0.1 for local operation.") from exc
+        if type(self.port) is not int or not 1 <= self.port <= 65535:
+            raise ValueError("port must be an integer between 1 and 65535.")
+        if type(self.log_max_bytes) is not int or not 1024 <= self.log_max_bytes <= 100 * 1024 * 1024:
+            raise ValueError("log_max_bytes must be between 1024 and 104857600.")
+        if type(self.log_backup_count) is not int or not 1 <= self.log_backup_count <= 20:
+            raise ValueError("log_backup_count must be between 1 and 20.")
         for key in SEGMENTATION_KEYS:
             value = getattr(self, key)
             if type(value) not in (int, float) or not math.isfinite(value):
@@ -45,6 +77,7 @@ SEGMENTATION_KEYS = {"quiet_threshold_db", "minimum_quiet_seconds", "target_segm
 
 
 def load_settings(project_root: Path = PROJECT_ROOT) -> Settings:
+    project_root = project_root.resolve()
     config_file = project_root / "config.local.json"
     values = {}
     if config_file.exists():
@@ -52,9 +85,10 @@ def load_settings(project_root: Path = PROJECT_ROOT) -> Settings:
             values = json.loads(config_file.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError) as exc:
             raise ValueError("Cannot read config.local.json as JSON.") from exc
-    path_keys = {"data_root", "ffmpeg_path", "ffprobe_path"}
+    path_keys = {"data_root", "log_dir", "ffmpeg_path", "ffprobe_path"}
+    runtime_keys = {"host", "port", "log_max_bytes", "log_backup_count"}
     limit_keys = {"max_audio_bytes", "max_image_bytes", "max_images", "max_upload_bytes"}
-    allowed = path_keys | limit_keys | SEGMENTATION_KEYS
+    allowed = path_keys | limit_keys | SEGMENTATION_KEYS | runtime_keys
     if not isinstance(values, dict) or set(values) - allowed:
         raise ValueError("Configuration must be an object with supported settings only.")
     if any(not isinstance(value, str) or not value.strip() or "\x00" in value
@@ -80,6 +114,8 @@ def load_settings(project_root: Path = PROJECT_ROOT) -> Settings:
 
     return Settings(
         data_root=local_path(values.get("data_root", "data")),
+        log_dir=local_path(values.get("log_dir", "logs")),
+        **{key: values[key] for key in runtime_keys & values.keys()},
         ffmpeg_path=tool_path("ffmpeg_path", "ffmpeg"),
         ffprobe_path=tool_path("ffprobe_path", "ffprobe"),
         **{key: values[key] for key in limit_keys & values.keys()},

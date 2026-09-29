@@ -13,6 +13,7 @@ from starlette.requests import ClientDisconnect
 
 from app.config import Settings
 from app.audio import probe_audio
+from app.logging_setup import event, processing_job
 from app.storage import SessionWriter, UploadError, sanitize_filename, save_probe
 
 CHUNK_BYTES = 64 * 1024
@@ -181,8 +182,18 @@ async def receive_lecture(request: Request, settings: Settings) -> dict:
         if declared_length is not None and received != declared_length:
             raise UploadError(400, "Incomplete upload body.")
         session = await run_in_threadpool(upload.finish)
-        probe = await run_in_threadpool(probe_audio, settings, session)
-        return await run_in_threadpool(save_probe, settings, session, probe)
+        event("lecture_upload_accepted", lecture_id=session["lecture_id"])
+        with processing_job("probe_audio", session["lecture_id"]) as outcome:
+            try:
+                probe = await run_in_threadpool(probe_audio, settings, session)
+            except Exception:
+                await run_in_threadpool(save_probe, settings, session, {
+                    "status": "failed", "success": False, "media_metadata": None,
+                    "error": "Audio probe failed. Original retained; check local logs and retry."})
+                raise
+            saved = await run_in_threadpool(save_probe, settings, session, probe)
+            outcome.update(success=bool(probe.get("success")), status=probe.get("status", "failed"))
+            return saved
     except (FormParserError, ClientDisconnect) as exc:
         raise UploadError(400, "Malformed or interrupted multipart upload.") from exc
     except (OSError, RuntimeError) as exc:

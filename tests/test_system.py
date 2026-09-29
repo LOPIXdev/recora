@@ -69,13 +69,13 @@ class SystemTests(unittest.TestCase):
         run.return_value = subprocess.CompletedProcess([], 1, "ffmpeg version 7.1", "private error")
         self.assertFalse(tool_status("ffmpeg", "ffmpeg")["available"])
 
-    @patch("app.diagnostics.shutil.which", side_effect=["ffmpeg.exe", "ffprobe.exe"])
+    @patch("app.diagnostics.shutil.which", side_effect=["ffmpeg.exe", "ffprobe.exe"] * 2)
     @patch("app.diagnostics.subprocess.run")
     def test_status_when_all_prerequisites_are_ready(self, run, _which):
         run.side_effect = [
             subprocess.CompletedProcess([], 0, "ffmpeg version 7.1 Copyright", ""),
             subprocess.CompletedProcess([], 0, "ffprobe version 7.1 Copyright", ""),
-        ]
+        ] * 2  # Startup readiness and the explicit diagnostics request.
         with TestClient(create_app(self.settings)) as client:
             payload = client.get("/api/system/status").json()
         self.assertEqual(payload["status"], "ok")
