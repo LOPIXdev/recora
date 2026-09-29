@@ -23,6 +23,7 @@ class Settings:
     max_image_bytes: int = 20 * 1024 * 1024
     max_images: int = 20
     max_upload_bytes: int = 2 * 1024 * 1024 * 1024
+    upload_chunk_bytes: int = 8 * 1024 * 1024
     quiet_threshold_db: float = -40.0
     minimum_quiet_seconds: float = 1.0
     target_segment_seconds: float = 1500.0
@@ -57,6 +58,8 @@ class Settings:
             raise ValueError("log_max_bytes must be between 1024 and 104857600.")
         if type(self.log_backup_count) is not int or not 1 <= self.log_backup_count <= 20:
             raise ValueError("log_backup_count must be between 1 and 20.")
+        if type(self.upload_chunk_bytes) is not int or not 64 * 1024 <= self.upload_chunk_bytes <= 16 * 1024 * 1024:
+            raise ValueError("upload_chunk_bytes must be between 65536 and 16777216.")
         for key in SEGMENTATION_KEYS:
             value = getattr(self, key)
             if type(value) not in (int, float) or not math.isfinite(value):
@@ -87,7 +90,7 @@ def load_settings(project_root: Path = PROJECT_ROOT) -> Settings:
             raise ValueError("Cannot read config.local.json as JSON.") from exc
     path_keys = {"data_root", "log_dir", "ffmpeg_path", "ffprobe_path"}
     runtime_keys = {"host", "port", "log_max_bytes", "log_backup_count"}
-    limit_keys = {"max_audio_bytes", "max_image_bytes", "max_images", "max_upload_bytes"}
+    limit_keys = {"max_audio_bytes", "max_image_bytes", "max_images", "max_upload_bytes", "upload_chunk_bytes"}
     allowed = path_keys | limit_keys | SEGMENTATION_KEYS | runtime_keys
     if not isinstance(values, dict) or set(values) - allowed:
         raise ValueError("Configuration must be an object with supported settings only.")

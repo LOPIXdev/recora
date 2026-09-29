@@ -78,12 +78,17 @@ Responses omit absolute paths, environment variables, and raw tool output.
 
 Enter a course, keep or change the browser's local date, choose one audio file,
 and optionally choose multiple photos. The page shows the audio name/size and
-photo count without previews. `PROCESS LECTURE` uploads originals and creates a
-session with audio and image metadata. Progress is shown using [browser upload events](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest/upload);
-controls remain disabled until the request finishes. A successful upload shows
+photo count without previews. `PROCESS LECTURE` sends bounded file chunks and
+finalizes one lecture after every file is complete. Progress uses [browser upload events](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest/upload)
+for each chunk; controls remain disabled until the action finishes. If the
+connection drops, select the same files and submit again to resume from the
+saved offset. A successful upload shows
 course, date, lecture ID, stored audio filename, image count, and a link to the
 existing JSON lecture-status endpoint. The form clears to prevent accidental
 repeat uploads. No frontend build step or external assets are needed.
+
+The original `POST /api/lectures` multipart endpoint remains available for
+existing clients. The browser uses the upload-session API described below.
 
 Desktop check: open the main page, upload a small supported audio file with and
 without photos, confirm the summary and status link, and try an unsupported file
@@ -138,6 +143,34 @@ then put its `bin` directory on PATH and restart the server, or set both executa
 paths in `config.local.json`. Recora never installs or modifies system FFmpeg.
 
 ## Lecture uploads
+
+### Browser upload sessions (Step 6.2)
+
+The browser creates a local upload with `POST /api/uploads`, sending lecture
+details and an ordered file list (audio first, then photos), each with filename,
+content type, and byte size. The server checks configurable per-file, photo
+count, and total limits before creating an upload ID. It responds with the
+current offsets and `upload_chunk_bytes` (8 MiB by default, configurable from
+64 KiB to 16 MiB). The client sends sequential
+`PUT /api/uploads/{id}/files/{index}` requests with `Content-Range`,
+`Content-Type: application/octet-stream`, and `X-Chunk-SHA256`. The server
+streams each body to disk, verifies the exact range, byte count and digest,
+flushes it, then publishes the new offset atomically. A failed chunk leaves the
+previous offset intact. `GET /api/uploads/{id}` returns saved offsets after a
+connection loss or restart; no lecture session exists yet. A resumed browser
+selection must match the original file details and first-chunk digest.
+
+`POST /api/uploads/{id}/finalize` requires every file to be complete. It uses
+the existing session writer to publish immutable originals and `session.json`,
+then runs the normal audio probe. Repeating finalization returns that same
+lecture. Staged data is removed only after the lecture is published; startup
+truncates uncommitted partial chunks and preserves incomplete upload sessions.
+Upload offsets live under `data/uploads/`, separate from lecture processing
+state under `data/lectures/`. A browser refresh requires selecting the same
+audio and photos again; the server reuses their saved offsets. Chunk requests
+do not need to fit the entire lecture into one Cloudflare request.
+
+### Legacy single-request upload
 
 `POST /api/lectures` accepts `multipart/form-data`:
 
@@ -194,7 +227,8 @@ Limits are configurable integer values in `config.local.json`:
 | `max_audio_bytes` | 1,073,741,824 (1 GiB per audio file) |
 | `max_image_bytes` | 20,971,520 (20 MiB per image) |
 | `max_images` | 20 (zero disables image uploads) |
-| `max_upload_bytes` | 2,147,483,648 (2 GiB for the entire multipart body) |
+| `max_upload_bytes` | 2,147,483,648 (2 GiB for the entire legacy multipart body or sum of session files) |
+| `upload_chunk_bytes` | 8,388,608 (8 MiB maximum per browser chunk) |
 
 The total limit includes multipart overhead and is enforced while streaming,
 even without a `Content-Length` header. Metadata fields are capped at 1,024 UTF-8

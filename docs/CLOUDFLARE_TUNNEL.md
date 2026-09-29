@@ -235,12 +235,14 @@ holding a tunnel token can run that connector; see
 
 ## Recora compatibility limits
 
-- Recora's local defaults allow **1 GiB audio / 2 GiB total multipart upload**.
-  Cloudflare currently documents **100 MB** upload limits for Free/Pro and
-  **200 MB** for Business; the zone can impose a lower limit. Larger requests
-  may fail at Cloudflare with 413 before Recora accepts them. Verify your zone's
-  actual limit and use a small sample for testing. This step does not change
-  Recora limits or add upload chunking. See
+- Recora's local defaults allow **1 GiB audio / 2 GiB total upload**. The browser
+  now sends one file chunk per request (8 MiB by default, configurable with
+  `upload_chunk_bytes`), so an entire lecture
+  does not need to fit Cloudflare's per-request limit. The original multipart
+  endpoint still accepts one request for existing clients. Cloudflare currently
+  documents **100 MB** upload limits for Free/Pro and **200 MB** for Business;
+  the zone can impose a lower limit. Verify the actual zone setting and test on
+  mobile data. See
   [Cloudflare upload limits](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/4xx-client-error/error-413/).
 - Recora processing POSTs wait for completion. Cloudflare's currently documented
   default proxy read timeout is **125 seconds**; longer requests may receive 524

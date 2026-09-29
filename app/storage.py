@@ -145,10 +145,12 @@ def _check_cleanup_tree(path: Path) -> None:
 
 
 class SessionWriter:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, lecture_id: str | None = None):
         self.settings = settings
         self.root = settings.data_root.resolve()
-        self.lecture_id = uuid4().hex
+        self.lecture_id = lecture_id or uuid4().hex
+        if not LECTURE_ID.fullmatch(self.lecture_id):
+            raise UploadError(503, "Invalid lecture storage identifier.")
         self.path = safe_path(self.root, "lectures", self.lecture_id)
         self.file = None
         self.committed = False

@@ -11,6 +11,7 @@
   "max_image_bytes": 20971520,
   "max_images": 20,
   "max_upload_bytes": 2147483648,
+  "upload_chunk_bytes": 8388608,
   "quiet_threshold_db": -40,
   "minimum_quiet_seconds": 1,
   "target_segment_seconds": 1500,

@@ -508,7 +508,62 @@
     }
   });
 
-  form.addEventListener("submit", (event) => {
+  const pendingKey = "recora-pending-upload-v1";
+  let pendingUpload = null;
+  try { pendingUpload = JSON.parse(localStorage.getItem(pendingKey)); } catch { /* Storage may be unavailable. */ }
+
+  function rememberPending(value) {
+    pendingUpload = value;
+    try {
+      if (value) localStorage.setItem(pendingKey, JSON.stringify(value));
+      else localStorage.removeItem(pendingKey);
+    } catch { /* An active page can still retry without browser storage. */ }
+  }
+
+  async function jsonRequest(url, options = {}) {
+    const response = await fetch(url, { cache: "no-store", ...options });
+    let body;
+    try { body = await response.json(); } catch { body = null; }
+    if (!response.ok) {
+      const failure = new Error(body && typeof body.detail === "string" ? body.detail.slice(0, 220)
+        : response.status === 413 ? "The network rejected this request as too large. Check the zone upload limit."
+          : `Request failed (${response.status}). Check the connection and retry.`);
+      failure.status = response.status;
+      throw failure;
+    }
+    return body;
+  }
+
+  function sendChunk(uploadId, index, file, start, end, digest, completed, total) {
+    return new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest();
+      request.open("PUT", `/api/uploads/${uploadId}/files/${index}`);
+      request.setRequestHeader("Content-Type", "application/octet-stream");
+      request.setRequestHeader("Content-Range", `bytes ${start}-${end - 1}/${file.size}`);
+      request.setRequestHeader("X-Chunk-SHA256", digest);
+      request.upload.addEventListener("progress", (event) => {
+        if (event.lengthComputable) {
+          progressBar.value = Math.min(100, Math.round((completed + event.loaded) / total * 100));
+          progressMessage.textContent = `Uploading… ${progressBar.value}%`;
+        }
+      });
+      request.addEventListener("load", () => {
+        if (request.status === 200) resolve();
+        else {
+          let body;
+          try { body = JSON.parse(request.responseText); } catch { body = null; }
+          reject(new Error(body && typeof body.detail === "string" ? body.detail
+            : request.status === 413 ? "The network rejected a chunk as too large. Check the zone upload limit."
+              : `Chunk request failed (${request.status}).`));
+        }
+      });
+      request.addEventListener("error", () => reject(new Error("Connection lost during a chunk.")));
+      request.addEventListener("abort", () => reject(new Error("Chunk upload was interrupted.")));
+      request.send(file.slice(start, end));
+    });
+  }
+
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (uploading) return;
     course.setCustomValidity(course.value.trim() ? "" : "Enter a course name.");
@@ -518,65 +573,120 @@
       return;
     }
 
-    // Capture the payload before disabling the form. Disabled fields otherwise
-    // disappear from native FormData construction.
-    const payload = new FormData();
-    payload.append("course_name", course.value.trim());
-    payload.append("lecture_date", date.value);
-    payload.append("audio", audio.files[0]);
-    for (const photo of photos.files) payload.append("images", photo);
+    const files = [audio.files[0], ...photos.files];
+    const fingerprint = JSON.stringify({ course: course.value.trim(), date: date.value,
+      files: files.map(file => [file.name, file.size, file.type]) });
+    const total = files.reduce((sum, file) => sum + file.size, 0);
+    if (files.some(file => !file.size)) {
+      showError("Selected files must not be empty.");
+      return;
+    }
     error.hidden = true;
     success.hidden = true;
     progress.hidden = false;
     progressBar.value = 0;
-    progressMessage.textContent = "Uploading…";
+    progressMessage.textContent = "Preparing upload…";
     setBusy(true);
-
-    const request = new XMLHttpRequest();
-    request.upload.addEventListener("progress", (event) => {
-      if (event.lengthComputable) {
-        const percent = Math.min(100, Math.round(event.loaded / event.total * 100));
-        progressBar.value = percent;
-        progressMessage.textContent = `Uploading… ${percent}%`;
-      } else {
-        progressBar.removeAttribute("value");
-      }
-    });
-    request.upload.addEventListener("load", () => {
-      progressBar.value = 100;
-      progressMessage.textContent = "Upload received. Saving lecture and checking audio…";
-    });
-    request.addEventListener("load", () => {
-      let response;
-      try { response = JSON.parse(request.responseText); } catch { response = null; }
-      if (request.status === 201) {
-        try { showSuccess(response); }
-        catch { showError("The upload finished, but its confirmation could not be read. Check before uploading again."); }
-      } else {
-        const detail = response && typeof response.detail === "string" ? response.detail.slice(0, 220) : "Upload failed. Check your files and try again.";
-        showError(detail);
-      }
-    });
-    request.addEventListener("error", () => showError("Connection lost. The lecture may have been saved; check before uploading again."));
-    request.addEventListener("abort", () => showError("Upload interrupted. Check before uploading again."));
-    request.addEventListener("loadend", () => {
-      progress.hidden = true;
-      setBusy(false);
-    });
-    // Let the browser set multipart Content-Type and its boundary.
     try {
-      request.open("POST", "/api/lectures");
-      request.send(payload);
-    } catch {
+      let state;
+      if (pendingUpload && pendingUpload.fingerprint === fingerprint) {
+        try { state = await jsonRequest(`/api/uploads/${pendingUpload.uploadId}`); }
+        catch (failure) {
+          if (failure.status !== 404) throw failure;
+          rememberPending(null);
+        }
+      }
+      if (!state) {
+        state = await jsonRequest("/api/uploads", { method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ course_name: course.value.trim(), lecture_date: date.value,
+            files: files.map(file => ({ filename: file.name, content_type: file.type || "application/octet-stream",
+              size_bytes: file.size })) }) });
+        rememberPending({ uploadId: state.upload_id, fingerprint });
+      }
+      if (state.status !== "finalized") {
+        if (!Array.isArray(state.files) || state.files.length !== files.length) throw new Error("Upload session metadata is invalid.");
+        for (let index = 0; index < files.length; index++) {
+          if (state.files[index].offset > 0) {
+            const first = await files[index].slice(0, Math.min(state.chunk_bytes, files[index].size)).arrayBuffer();
+            const firstHash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", first))]
+              .map(value => value.toString(16).padStart(2, "0")).join("");
+            if (firstHash !== state.files[index].first_chunk_sha256) {
+              throw new Error(`Selected ${files[index].name} differs from the saved upload. Choose the original file.`);
+            }
+          }
+          while (state.files[index].offset < files[index].size) {
+            const start = state.files[index].offset;
+            const end = Math.min(start + state.chunk_bytes, files[index].size);
+            const bytes = await files[index].slice(start, end).arrayBuffer();
+            const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+              .map(value => value.toString(16).padStart(2, "0")).join("");
+            let failure;
+            for (let attempt = 0; attempt < 3; attempt++) {
+              const completed = files.slice(0, index).reduce((sum, file) => sum + file.size, 0) + start;
+              progressMessage.textContent = `Uploading… ${Math.round(completed / total * 100)}%`;
+              try {
+                await sendChunk(state.upload_id, index, files[index], start, end, hash, completed, total);
+                failure = null;
+                break;
+              } catch (caught) {
+                failure = caught;
+                state = await jsonRequest(`/api/uploads/${state.upload_id}`);
+                if (state.status === "finalized" || state.files[index].offset >= end) { failure = null; break; }
+                if (state.files[index].offset !== start) break;
+              }
+            }
+            if (failure) throw failure;
+            if (state.status === "finalized") break;
+            state = await jsonRequest(`/api/uploads/${state.upload_id}`);
+          }
+        }
+      }
+      progressBar.value = 100;
+      progressMessage.textContent = "Upload complete. Saving lecture…";
+      await new Promise(resolve => setTimeout(resolve, 250));
+      progressMessage.textContent = "Processing: checking audio and image metadata…";
+      let session;
+      if (state.status === "finalized") {
+        session = await jsonRequest(`/api/lectures/${state.lecture_id}`);
+      } else {
+        try {
+          session = await jsonRequest(`/api/uploads/${state.upload_id}/finalize`, { method: "POST" });
+        } catch (failure) {
+          let current;
+          try { current = await jsonRequest(`/api/uploads/${state.upload_id}`); } catch { /* Keep original failure. */ }
+          if (!current || current.status !== "finalized") throw failure;
+          session = await jsonRequest(`/api/lectures/${current.lecture_id}`);
+        }
+      }
+      rememberPending(null);
       progress.hidden = true;
+      showSuccess(session);
+    } catch (failure) {
+      progressMessage.textContent = "Failed. Select the same files and submit to resume.";
+      showError(failure.message || "Upload failed. Select the same files and try again.");
+    } finally {
       setBusy(false);
-      showError("Could not start the upload. Try again.");
     }
   });
 
   date.value = localToday();
+  if (pendingUpload && typeof pendingUpload.fingerprint === "string") {
+    try {
+      const previous = JSON.parse(pendingUpload.fingerprint);
+      if (typeof previous.course === "string" && typeof previous.date === "string") {
+        course.value = previous.course;
+        date.value = previous.date;
+      }
+    } catch { /* Ignore damaged browser storage. */ }
+  }
   selections();
   fields.disabled = false;
+  if (pendingUpload && /^[0-9a-f]{32}$/.test(pendingUpload.uploadId || "")) {
+    progress.hidden = false;
+    progressBar.removeAttribute("value");
+    progressMessage.textContent = "Incomplete upload saved. Select the same audio and photos, then submit to resume.";
+  }
   const lectureId = new URLSearchParams(window.location.search).get("lecture");
   if (lectureId && /^[0-9a-f]{32}$/.test(lectureId)) {
     setBusy(true);

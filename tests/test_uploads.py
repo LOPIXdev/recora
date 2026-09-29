@@ -219,7 +219,8 @@ class UploadTests(unittest.TestCase):
     def test_limit_configuration_validation(self):
         config = self.root / "config.local.json"
         for values in ({"max_audio_bytes": 0}, {"max_image_bytes": -1}, {"max_images": -1},
-                       {"max_upload_bytes": True}, {"max_audio_bytes": "1024"}):
+                       {"max_upload_bytes": True}, {"max_audio_bytes": "1024"},
+                       {"upload_chunk_bytes": 1024}, {"upload_chunk_bytes": 32 * 1024 * 1024}):
             config.write_text(json.dumps(values), encoding="utf-8")
             with self.assertRaises(ValueError):
                 load_settings(self.root)

@@ -27,6 +27,7 @@ from app.storage import START_METADATA_LOCK
 from app.packages import assemble_packages
 from app.archives import export_archives
 from app.results import prepare_results, results_view, download_result
+from app.resumable_uploads import create_upload, upload_status, put_chunk, finalize_upload, recover_uploads
 
 
 class AudioStartTimeUpdate(BaseModel):
@@ -40,6 +41,20 @@ class VisualClockOffsetUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     visual_clock_offset_seconds: int = Field(..., ge=-MAX_OFFSET_SECONDS, le=MAX_OFFSET_SECONDS,
                                              description="Adjusted photo time = raw photo time + these integer seconds")
+
+
+class UploadFileSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    filename: str = Field(..., min_length=1, max_length=255)
+    content_type: str = Field(..., max_length=128)
+    size_bytes: int = Field(..., gt=0)
+
+
+class UploadSessionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    course_name: str = Field(..., min_length=1, max_length=200)
+    lecture_date: str = Field(..., min_length=10, max_length=10)
+    files: list[UploadFileSpec] = Field(..., min_length=1)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -65,6 +80,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         event("startup", host=application.state.settings.host, port=application.state.settings.port,
               status=checks["status"])
         application.state.processing_lock = Lock()
+        application.state.upload_lock = Lock()
+        try:
+            recover_uploads(application.state.settings)
+        except (UploadError, OSError) as exc:
+            event("critical_dependency_failure", level=logging.ERROR,
+                  dependency="upload_recovery", error_type=type(exc).__name__)
         # A local worker cannot survive restart. Never silently resume or claim
         # success for a previously running normalization request.
         try:
@@ -230,6 +251,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     })
     async def upload_lecture(request: Request):
         return await receive_lecture(request, application.state.settings)
+
+    @application.post("/api/uploads", status_code=201)
+    def start_upload(payload: UploadSessionCreate):
+        files = [file.model_dump() for file in payload.files]
+        return create_upload(application.state.settings, payload.course_name, payload.lecture_date, files)
+
+    @application.get("/api/uploads/{upload_id}")
+    def get_upload(upload_id: str):
+        return JSONResponse(upload_status(application.state.settings, upload_id),
+                            headers={"Cache-Control": "no-store"})
+
+    @application.put("/api/uploads/{upload_id}/files/{index}")
+    async def upload_file_chunk(upload_id: str, index: int, request: Request):
+        lock = application.state.upload_lock
+        if not lock.acquire(blocking=False):
+            raise UploadError(409, "Another upload chunk is active. Retry shortly.")
+        try:
+            return await put_chunk(application.state.settings, upload_id, index, request)
+        finally:
+            lock.release()
+
+    @application.post("/api/uploads/{upload_id}/finalize")
+    def finish_upload(upload_id: str):
+        lock = application.state.upload_lock
+        if not lock.acquire(blocking=False):
+            raise UploadError(409, "Another upload chunk is active. Retry shortly.")
+        try:
+            return finalize_upload(application.state.settings, upload_id)
+        finally:
+            lock.release()
 
     def run_audio_job(lecture_id, operation, generate, publish):
         with processing_job(operation, lecture_id) as outcome:
