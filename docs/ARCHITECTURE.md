@@ -5,7 +5,7 @@ Step 2.2 opt-in normalization, Step 2.3 quiet detection/boundary planning, and
 Step 2.4 verified overlapping audio-part exports, Step 3.1 image metadata, and
 Step 3.2 explicit recording start time, Step 3.3 manual photo-clock correction,
 Step 3.4 global image timestamps, Step 3.5 visual-to-part mapping, Step 4.1 manifests,
-and Step 4.2 manual-upload package assembly
+Step 4.2 manual-upload package assembly and Step 4.3 deterministic ZIP export
 are implemented.
 [SCOPE.md](SCOPE.md) defines the v1 responsibilities and invariants.
 
@@ -36,6 +36,7 @@ Keep these modules small and concrete:
 | `app/visual_parts.py` | Implemented: pure nominal primary ownership, overlap inclusions and per-part local timestamps; no media/manifest writes |
 | `app/manifests.py` | Implemented: v1 factual JSON/Markdown projection, lecture/part scope, immutable manifest-only snapshots |
 | `app/packages.py` | Implemented: deterministic part packages, verified byte copies, exact membership and immutable complete-set publication |
+| `app/archives.py` | Implemented: allowlisted part/full ZIPs, fixed ZIP metadata, streamed media/hash verification and fresh complete-run publication |
 
 The UI uploads files, displays progress/errors, and lists verified part downloads.
 Routes resolve server-generated lecture/run/part IDs; they never accept arbitrary
@@ -120,6 +121,11 @@ Recora/
                 manifest.md       implemented: same facts in readable form
                 visuals/          implemented: assigned original visual byte copies only; may be empty
           packages_pending_<id>/  unpublished if package assembly fails
+          archives/
+            <run_id>/
+              part_01.zip         implemented: exact package contents, no wrapper or master files
+              full_archive.zip    implemented: current-lecture allowlist, originals and current metadata/media
+            pending_<run_id>/     unpublished if any archive or source verification fails
 ```
 
 Lecture and run IDs are server-generated unique identifiers. Deterministic storage

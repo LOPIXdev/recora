@@ -16,6 +16,8 @@
   current session metadata, including unassigned visual diagnostics.
 - Assemble verified per-part directories for manual ChatGPT upload, containing
   that audio part, both manifests and byte-identical assigned visual copies.
+- Export deterministic per-part ZIPs and a full current-lecture archive with
+  accepted media and factual metadata, preserving every source and earlier run.
 - Preserve the original audio bytes without modification or automatic deletion.
 - Inspect audio duration, streams, codec, and other technical properties using
   ffprobe/FFmpeg.
@@ -35,7 +37,7 @@
 
 - Transcription engines, transcripts, AI analysis, and any AI model calls.
 - ChatGPT/OpenAI API, Notion API, or other external service integrations.
-- Image conversion, OCR, ZIP/full-archive export, and automatic clock calibration.
+- Image conversion, OCR, automatic clock calibration, and the final mobile results UI.
 - Databases, Docker, authentication, accounts, and multi-user operation.
 - Cloud deployment, Cloudflare configuration, and remote access setup.
 - React, Vue, Angular, Next.js, or another SPA framework.
@@ -153,5 +155,12 @@ visual bytes and package-aware part manifests in an immutable generated run.
 Copies use accepted hashes; no re-encoding or hardlinks. Exact file membership and
 manifest references are checked before publication and reuse. Unassigned visuals
 remain diagnostics without package references; no unrelated media is copied.
-ZIP/full-archive export and download UI are deferred. There is no ChatGPT API,
-browser upload automation or cloud upload.
+Step 4.3 adds an explicit archive action with exact package-content ZIPs and a
+full-lecture allowlist: original media, current processed master/parts, manifests,
+session and visual alignment metadata, current packages and a factual README.
+Fixed member paths/order/timestamps/permissions and stored ZIP entries make
+rebuilds reproducible. Fresh immutable runs preserve previous ZIPs; publication
+requires complete-set and source/hash verification. No temporary files, caches,
+repository files, secrets or unrelated lectures enter the ZIPs. Final results/
+download UI is deferred. There is no ChatGPT API, browser upload automation or
+cloud upload.

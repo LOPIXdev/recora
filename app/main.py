@@ -21,6 +21,7 @@ from app.clock_offset import MAX_OFFSET_SECONDS
 from app.manifests import generate_manifests
 from app.storage import START_METADATA_LOCK
 from app.packages import assemble_packages
+from app.archives import export_archives
 
 
 class AudioStartTimeUpdate(BaseModel):
@@ -251,6 +252,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return assemble_packages(current_settings, read_session(current_settings, lecture_id))
         except OSError as exc:
             raise UploadError(503, "Packages could not be published. Check local storage; sources retained.") from exc
+        finally:
+            lock.release()
+
+    @application.post("/api/lectures/{lecture_id}/export-archives")
+    def archives(lecture_id: str):
+        lock = application.state.processing_lock
+        if not lock.acquire(blocking=False):
+            raise UploadError(409, "Another processing request is active. Export archives when it finishes.")
+        try:
+            with START_METADATA_LOCK:
+                current_settings = application.state.settings
+                return export_archives(current_settings, read_session(current_settings, lecture_id))
+        except OSError as exc:
+            raise UploadError(503, "Archives could not be published. Check local storage; sources retained.") from exc
         finally:
             lock.release()
 

@@ -21,8 +21,9 @@ lecture UI, alongside a manual photo-clock correction in seconds. Image timestam
 are computed on the master audio timeline and assigned to current exported audio
 parts with explicit primary ownership and local times. Step 4.1 generates versioned
 lecture and part-scoped JSON/Markdown manifests. Step 4.2 assembles byte-verified
-part directories for manual ChatGPT upload. Automatic clock calibration, OCR,
-ZIP/full-archive exports and package download UI remain deferred.
+part directories for manual ChatGPT upload. Step 4.3 adds deterministic part ZIPs
+and a full current-lecture archive. Automatic clock calibration, OCR and the final
+mobile results/download UI remain deferred.
 
 ## Run on Windows
 
@@ -895,6 +896,51 @@ manifest snapshots remain unchanged.
 
 This step creates local directories only. It adds no ChatGPT API calls, browser
 upload automation, cloud upload, ZIPs or archives.
+
+## Step 4.3 — Part ZIPs and full lecture archive
+
+Explicitly create or rebuild the current lecture's archives through the local API
+(also available in `/docs`):
+
+```powershell
+$lectureId = '<existing lecture_id>'
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/lectures/$lectureId/export-archives"
+```
+
+The response reports each ZIP's lecture-relative path, `size_bytes`, SHA-256 and
+member count. Each call publishes a new immutable run:
+
+```text
+data/lectures/<lecture_id>/generated/archives/<run_id>/
+  part_01.zip
+  part_02.zip
+  full_archive.zip
+```
+
+Part ZIPs contain exactly the package contents at ZIP root: exported-part audio,
+both package-aware part manifests, and assigned visuals only. Empty `visuals/`
+directories remain valid. The full archive contains accepted original audio/all
+images, current processed master and generated parts, lecture/part manifests,
+current packages, session/alignment/processing/plan/export metadata, and a factual
+README. If normalization was skipped, original audio also serves as the processed
+master and is stored once; the README explains that choice.
+
+An explicit allowlist excludes virtual environments, source code, caches, pending
+files, stderr logs, secrets/.env and other lectures. Original/processed/exported
+media hashes are checked against accepted records. JSON/Markdown reuse current
+established facts; timestamps and ownership are unchanged. No AI content is added.
+See [docs/ARCHIVE_FORMAT.md](docs/ARCHIVE_FORMAT.md) for the exact member layout.
+
+ZIP paths are relative and traversal-safe; order, timestamps and permissions are
+fixed. Stored entries avoid compression-library variability and preserve media
+bytes, with ZIP64 support and streaming reads for large recordings. Each ZIP is
+reopened to verify every member/hash, and source hashes are checked again before
+publication. Identical inputs yield byte-identical ZIPs. Rebuilds use separate
+run directories, retaining earlier archives even if an attempt fails. Incomplete
+attempts remain unpublished in `generated/archives/pending_<run_id>/`.
+
+This step adds local archive generation only. Final mobile results/download UI
+remains deferred; no cloud upload or browser automation is added.
 
 ## Tests
 
