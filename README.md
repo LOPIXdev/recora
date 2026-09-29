@@ -48,8 +48,9 @@ allow policy, whole-hostname protection and iPhone/private-browser checks.
 Account/domain and Access dashboard actions remain manual user steps. For
 windowless Recora startup at Windows sign-in, see
 [Windows autostart](docs/WINDOWS_AUTOSTART.md), including registration, reversible
-task management, duplicate prevention and reboot checks. Cloudflared autostart
-is outside that step.
+task management, duplicate prevention and reboot checks. The separate
+[cloudflared native service guide](docs/CLOUDFLARED_AUTOSTART.md) covers connector
+autostart, private token handling and recovery checks.
 Activation is optional; all commands use the virtual environment directly.
 To launch without the script:
 

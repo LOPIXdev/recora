@@ -18,7 +18,9 @@ account/service design.
 
 The task uses the production-like mode from [RUNNING_WINDOWS.md](RUNNING_WINDOWS.md):
 one worker, no reload, the same configuration, data root, rotating logs and
-loopback origin. **No cloudflared installation or autostart changes are included.**
+loopback origin. **No cloudflared installation or autostart changes are included
+in this Recora task.** For the separate native connector service, see
+[CLOUDFLARED_AUTOSTART.md](CLOUDFLARED_AUTOSTART.md).
 
 ## Task definition
 
@@ -189,4 +191,5 @@ handover/task-management checks, and an existing full archive download matched
 its recorded hash. No Windows reboot was performed; the checklist above remains
 a required manual check before claiming reboot reliability.
 
-**Stop before cloudflared autostart configuration.**
+Manage cloudflared independently through its
+[native service guide](CLOUDFLARED_AUTOSTART.md).

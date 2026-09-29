@@ -3,14 +3,17 @@
 ## Scope and current state
 
 This guide prepares the existing Recora process for a **named, persistent,
-dashboard-managed tunnel**. It does not create a tunnel, sign in to an account,
-change DNS, install a Windows service, or configure authentication automatically.
+dashboard-managed tunnel**. See [CLOUDFLARED_AUTOSTART.md](CLOUDFLARED_AUTOSTART.md)
+for the inspected Windows connector and its native service registration/recovery.
+Account login, DNS and Access policy changes remain manual.
 
 Inspected on **2026-09-29**: the configured local origin is
 **http://127.0.0.1:8000**. There is no `config.local.json` override, and
-`cloudflared` was not found on PATH or in the common install locations checked.
-CLI commands below are based on current official documentation; confirm them
-with your installed executable's help before running them.
+`cloudflared` **2026.9.3** is installed at
+`C:\Program Files (x86)\cloudflared\cloudflared.exe`, but not on PATH. No
+`cloudflared` Windows service was present. Its installed `service install --help`
+supports an optional tunnel token and stores it in a protected service token
+file. The account's tunnel UUID/hostname and public connectivity are unverified.
 
 ## Architecture
 
@@ -57,10 +60,11 @@ or public endpoint success is claimed by this repository change.
 
 ## 1. Check the local origin
 
-Follow [RUNNING_WINDOWS.md](RUNNING_WINDOWS.md) and start the normal launcher:
+Follow [RUNNING_WINDOWS.md](RUNNING_WINDOWS.md). If the current-user task from
+[WINDOWS_AUTOSTART.md](WINDOWS_AUTOSTART.md) is already running, inspect it:
 
 ```powershell
-& 'C:\loxi\Recora\run_recora.bat'
+& 'C:\loxi\Recora\scripts\recora_task.ps1' -Action Status
 ```
 
 In another PowerShell window:
@@ -80,13 +84,13 @@ client-IP forwarding or trust changes.
 
 ## 2. Install and inspect cloudflared — user action
 
-Use [Cloudflare's official downloads](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/)
-for your Windows architecture. Keep the executable at a stable location outside
-the repository, for example `C:\Cloudflared\bin\cloudflared.exe`. The location
-below is a placeholder: change it to the executable you actually installed.
+The installed version is 2026.9.3. If it is missing or moved, use
+[Cloudflare's official downloads](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/)
+and adjust the absolute path below. Keep the executable at a stable path outside
+the repository.
 
 ```powershell
-$cloudflaredExe = 'C:\Cloudflared\bin\cloudflared.exe'
+$cloudflaredExe = 'C:\Program Files (x86)\cloudflared\cloudflared.exe'
 & $cloudflaredExe --version
 & $cloudflaredExe --help
 & $cloudflaredExe tunnel --help
@@ -97,14 +101,16 @@ $cloudflaredExe = 'C:\Cloudflared\bin\cloudflared.exe'
 
 Record the version without recording tokens. If installed help differs from
 this guide, use its syntax and the dashboard's current Windows install command.
-Recheck help after upgrades. No executable has been installed by this change.
+Recheck help after upgrades. The executable was already present at inspection;
+this documentation change does not install a service.
 
 ## 3. Create a named tunnel — user login/domain action
 
 1. Sign in to your Cloudflare account yourself. Ensure the intended domain is
    active in that account; domain onboarding/ownership is your manual step.
-2. Open **Networking > Tunnels**, choose **Create Tunnel**, and name it
-   `<TUNNEL_NAME>` (for example `recora-windows`). Record its UUID.
+2. Open **Networking > Tunnels**. If a suitable named tunnel already exists,
+   verify its UUID; otherwise choose **Create Tunnel**, name it `<TUNNEL_NAME>`
+   (for example `recora-windows`) and record its UUID.
 3. Select the Windows architecture under the connector setup instructions.
 4. Retrieve the tunnel token privately from that tunnel's install command.
    Do not paste it into chat, an issue, this guide, or any repository file.
@@ -117,54 +123,13 @@ and [tunnel tokens](https://developers.cloudflare.com/tunnel/reference/tunnel-to
 
 ## 4. Install the connector as a Windows service — user Administrator action
 
-This section describes the previously documented startup option. During the
-Access step, use an existing connector and the foreground Recora launcher;
-defer new service/autostart configuration and reboot checks.
-
-First check for an existing service:
-
-```powershell
-Get-Service -Name cloudflared -ErrorAction SilentlyContinue
-```
-
-If it exists, establish which tunnel it serves before changing it. Do not
-replace an unrelated connector. For a fresh install, open **PowerShell as
-Administrator**, set `$cloudflaredExe` to the same stable executable, and supply
-the token through a masked prompt and temporary environment variable:
-
-```powershell
-$cloudflaredExe = 'C:\Cloudflared\bin\cloudflared.exe'
-$tunnelSecret = Read-Host 'Tunnel token from your Cloudflare dashboard' -AsSecureString
-$tunnelSecretPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($tunnelSecret)
-try {
-    $env:TUNNEL_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($tunnelSecretPointer)
-    & $cloudflaredExe service install $env:TUNNEL_TOKEN
-    if ($LASTEXITCODE -ne 0) { throw 'cloudflared service installation failed.' }
-} finally {
-    Remove-Item Env:TUNNEL_TOKEN -ErrorAction SilentlyContinue
-    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($tunnelSecretPointer)
-    $tunnelSecret.Dispose()
-}
-Set-Service -Name cloudflared -StartupType Automatic
-Start-Service -Name cloudflared
-Get-Service -Name cloudflared | Select-Object Name, Status, StartType
-```
-
-The documented Windows install operation is `cloudflared.exe service install
-<TUNNEL_TOKEN>`; the block supplies that argument without putting a literal token
-in saved command text. The Windows service stores its runtime credential locally;
-administrators/process inspection can access it. Treat service configuration and
-diagnostic exports as sensitive. Do not share a service ImagePath/registry export
-or terminal transcript containing a token. The environment variable is removed
-after installation, and the service can start independently at boot. See the
-[official Windows install command](https://developers.cloudflare.com/tunnel/get-started/)
-and [Windows service parameters](https://developers.cloudflare.com/tunnel/reference/run-parameters/).
-
-The connector service does not start Recora. Use the separate
-[Recora Windows autostart guide](WINDOWS_AUTOSTART.md) for its current-user sign-in
-task, windowless venv interpreter and duplicate protection. That step changes
-Recora only; it does not configure cloudflared autostart. A connected tunnel can
-still return 502 if its local origin has not started.
+Follow [CLOUDFLARED_AUTOSTART.md](CLOUDFLARED_AUTOSTART.md) for the **current
+installed CLI syntax**, masked token entry, `%ProgramData%\cloudflared` credential
+location, automatic service/recovery checks and exact reboot/network-loss test.
+Do not run `service install` without the intended named tunnel's token: no
+`cloudflared` service was found at inspection, and no tunnel credentials were
+available here. The service can start at boot before the Recora login task and
+serve the route once the local origin becomes ready; no startup sleep is needed.
 
 ## 5. Publish the hostname — user DNS/route action
 
@@ -234,21 +199,21 @@ run the private-browser, unauthenticated-device and cookie-free checks in
 Also check local `/ready` is still 200. Do not infer that large uploads or long
 processing requests are supported from a successful health check.
 
-### D. Windows restart
+### D. Windows restart and network loss
 
-Deferred until the separate Windows autostart step; do not perform it as part
-of Access setup.
-
-Reboot at a convenient time, then repeat A–C and the local `/ready` check.
-Confirm the origin task has one running instance and the tunnel keeps the same
-UUID/hostname. Record real results only after running these checks.
+Follow the [connector autostart checklist](CLOUDFLARED_AUTOSTART.md#reboot-and-temporary-network-loss--manual-checks):
+reboot/sign in, verify the Recora task and local `/health`, confirm the native
+cloudflared service and same tunnel UUID, then verify the authenticated hostname
+from mobile data. Briefly restore the PC's network after a controlled outage and
+confirm the tunnel reconnects. Record results only after performing each check.
 
 ## Secrets and Git
 
-Keep tunnel credentials outside the checkout, for example in an access-restricted
-`C:\ProgramData\RecoraTunnel` directory if a future token file is needed. Never
-store tokens in `config.local.json`, source code, examples, manifests or archives.
-The dashboard-managed service setup above needs no credentials JSON or API token.
+Keep tunnel credentials outside the checkout. This installed cloudflared version
+uses a restricted token file under **`%ProgramData%\cloudflared`** for a
+token-installed service; see [connector autostart](CLOUDFLARED_AUTOSTART.md).
+Never store tokens in `config.local.json`, source code, examples, manifests or
+archives. The dashboard-managed service needs no UUID credentials JSON or API token.
 If you later choose a locally managed setup, keep its `cert.pem`, tunnel UUID JSON
 and filled configuration outside Git too.
 
@@ -304,6 +269,7 @@ connector serves other applications, pause only Recora's published route.
 | HTTPS certificate fails | Cloudflare certificate issuance/hostname coverage; do not disable verification |
 | Public 502 | Local `/health`, origin running, HTTP service URL and exact local port |
 | Local readiness 503 | FFmpeg/ffprobe configuration and data permissions |
+| Service Running but tunnel Down after network returns | Edge connectivity, DNS/7844, service events and the recovery checklist in the connector guide |
 | 413 or 524 | Upload size or request duration constraints above |
 
 Keep connector logs outside the repository and data/archive tree. Do not enable
@@ -315,5 +281,7 @@ redact before sharing. See
 [current run/log parameters](https://developers.cloudflare.com/tunnel/reference/run-parameters/).
 
 Follow [CLOUDFLARE_ACCESS.md](CLOUDFLARE_ACCESS.md) for whole-hostname protection
-and login/denial verification. Dashboard changes remain manual user actions;
-no account configuration is performed by these guides.
+and login/denial verification, then
+[CLOUDFLARED_AUTOSTART.md](CLOUDFLARED_AUTOSTART.md) for service installation and
+recovery. Dashboard changes remain manual user actions; no account
+configuration is performed by these guides.
