@@ -15,7 +15,7 @@ from app.config import Settings
 
 LECTURE_ID = re.compile(r"^[0-9a-f]{32}$")
 RESERVED_NAME = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$", re.I)
-# Serialize start edits with the upload's final probe publication. Audio actions
+# Serialize wall-clock edits with the upload's final probe publication. Audio actions
 # separately use the application processing lock to prevent stale session writes.
 START_METADATA_LOCK = Lock()
 
@@ -163,6 +163,8 @@ class SessionWriter:
         }
         from app.start_time import initial_start_time
         session["audio_start_time"] = initial_start_time(session)
+        from app.clock_offset import with_clock_correction
+        session = with_clock_correction(session)
         pending = safe_path(self.root, "lectures", self.lecture_id, "session.pending.json")
         final = safe_path(self.root, "lectures", self.lecture_id, "session.json")
         with pending.open("x", encoding="utf-8") as stream:
@@ -207,7 +209,8 @@ def read_session(settings: Settings, lecture_id: str) -> dict:
         # Add a view for older sessions, without writing during a GET request.
         from app.start_time import initial_start_time
         session["audio_start_time"] = initial_start_time(session)
-    return session
+    from app.clock_offset import with_clock_correction
+    return with_clock_correction(session)
 
 
 def save_probe(settings: Settings, session: dict, probe: dict) -> dict:
@@ -245,6 +248,23 @@ def save_audio_start_time(settings: Settings, lecture_id: str, time_value: str |
         if session["audio_start_time"] == result:
             return updated
         pending = safe_path(settings.data_root, "lectures", lecture_id, "start-time.pending.json")
+        final = safe_path(settings.data_root, "lectures", lecture_id, "session.json")
+        with pending.open("x", encoding="utf-8") as stream:
+            json.dump(updated, stream, ensure_ascii=False, indent=2, allow_nan=False)
+            stream.write("\n")
+        pending.replace(final)
+        return updated
+
+
+def save_visual_clock_offset(settings: Settings, lecture_id: str, seconds: int) -> dict:
+    from app.clock_offset import user_clock_correction
+
+    with START_METADATA_LOCK:
+        session = read_session(settings, lecture_id)
+        updated = user_clock_correction(session, seconds)
+        if updated == session:
+            return updated
+        pending = safe_path(settings.data_root, "lectures", lecture_id, "clock-offset.pending.json")
         final = safe_path(settings.data_root, "lectures", lecture_id, "session.json")
         with pending.open("x", encoding="utf-8") as stream:
             json.dump(updated, stream, ensure_ascii=False, indent=2, allow_nan=False)

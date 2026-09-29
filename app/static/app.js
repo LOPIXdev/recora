@@ -31,6 +31,10 @@
   const startOffset = document.getElementById("audio-start-offset");
   const startStatus = document.getElementById("audio-start-status");
   let lastLectureDate = null;
+  const clockForm = document.getElementById("visual-clock-form");
+  const clockFields = document.getElementById("visual-clock-fields");
+  const clockOffset = document.getElementById("visual-clock-offset");
+  const clockStatus = document.getElementById("visual-clock-status");
 
   function localToday() {
     const today = new Date();
@@ -62,6 +66,7 @@
     uploading = value;
     fields.disabled = value;
     startFields.disabled = value;
+    clockFields.disabled = value;
     form.setAttribute("aria-busy", String(value));
     planButton.disabled = value || !canPlan;
     exportButton.disabled = value || !canExport;
@@ -103,6 +108,7 @@
     showExports(session);
     showImages(session);
     showStartTime(session);
+    showClockOffset(session);
     normalizeButton.disabled = !(probe && probe.success);
     document.getElementById("lecture-status").href = `/api/lectures/${encodeURIComponent(session.lecture_id)}`;
     document.getElementById("preview-link").href = `/?lecture=${encodeURIComponent(session.lecture_id)}`;
@@ -121,11 +127,15 @@
       ? (records.length ? `${records.length} images checked` : "No images uploaded")
       : "Image metadata was not checked for this earlier lecture.";
     document.getElementById("image-metadata-table").hidden = !Array.isArray(records) || !records.length;
+    const corrections = new Map((session.image_clock_corrections || []).map((record) => [record.image_id, record]));
     for (const image of Array.isArray(records) ? records : []) {
       const row = document.createElement("tr");
       const time = image.capture_time || "Manual timing required";
+      const correction = corrections.get(image.image_id);
+      const adjusted = correction && correction.adjusted_capture_time;
+      const warnings = [...(image.warnings || []), ...(correction ? correction.warnings || [] : [])];
       const values = [image.original_filename || image.filename, time,
-        image.capture_time_source || "None", (image.warnings || []).join(" ") || "OK"];
+        adjusted || "Unavailable", image.capture_time_source || "None", warnings.join(" ") || "OK"];
       for (const value of values) {
         const cell = document.createElement("td");
         cell.textContent = value;
@@ -152,6 +162,42 @@
       ? `Candidate from media metadata (as recorded): ${candidates.map((candidate) => `${candidate.raw_value} (${candidate.source}${candidate.status === "invalid" ? ", invalid timestamp" : ""})`).join("; ")}. Creation time may differ from recording start; confirm manually.`
       : "No start-time candidate from media metadata.";
   }
+
+  function showClockOffset(session) {
+    const seconds = session.visual_clock_offset_seconds || 0;
+    clockOffset.value = String(seconds);
+    clockStatus.textContent = `${seconds >= 0 ? "+" : ""}${seconds} seconds · ${session.clock_offset_source || "default_zero"}`;
+  }
+
+  clockForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (uploading || !lastLecture || !clockForm.reportValidity()) return;
+    const seconds = Number(clockOffset.value);
+    if (!Number.isInteger(seconds)) {
+      clockStatus.textContent = "Enter a whole number of seconds.";
+      return;
+    }
+    const lectureId = lastLecture;
+    const normalizeWasDisabled = normalizeButton.disabled;
+    normalizeButton.disabled = true;
+    setBusy(true);
+    clockStatus.textContent = "Saving clock correction…";
+    try {
+      const response = await fetch(`/api/lectures/${encodeURIComponent(lectureId)}/visual-clock-offset`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ visual_clock_offset_seconds: seconds }),
+      });
+      const session = await response.json();
+      if (!response.ok) throw new Error(typeof session.detail === "string" ? session.detail : "Invalid clock correction. Enter integer seconds.");
+      showClockOffset(session);
+      showImages(session);
+    } catch (failure) {
+      clockStatus.textContent = failure.message || "Clock correction could not be saved. Check lecture status before retrying.";
+    } finally {
+      setBusy(false);
+      normalizeButton.disabled = normalizeWasDisabled;
+    }
+  });
 
   startOtherDate.addEventListener("change", () => {
     startDate.hidden = !startOtherDate.checked;

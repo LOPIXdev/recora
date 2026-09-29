@@ -6,6 +6,8 @@
 - Accept optional lecture photos, preserve them, and read image headers/EXIF.
 - Store an explicit, user-confirmed recording start wall-clock time separately
   from untrusted media creation-time candidates and media-relative audio timing.
+- Store a manual integer photo-clock correction and separate raw/adjusted capture
+  timestamps, without mapping images to audio.
 - Preserve the original audio bytes without modification or automatic deletion.
 - Inspect audio duration, streams, codec, and other technical properties using
   ffprobe/FFmpeg.
@@ -25,7 +27,7 @@
 
 - Transcription engines, transcripts, AI analysis, and any AI model calls.
 - ChatGPT/OpenAI API, Notion API, or other external service integrations.
-- Image conversion, OCR, photo-to-audio matching, and clock-offset calculation.
+- Image conversion, OCR, photo-to-audio matching, and automatic clock calibration.
 - Databases, Docker, authentication, accounts, and multi-user operation.
 - Cloud deployment, Cloudflare configuration, and remote access setup.
 - React, Vue, Angular, Next.js, or another SPA framework.
@@ -91,7 +93,7 @@ local durations, sizes, and verified per-part downloads. Step 3.1 now reads JPEG
 PNG, and HEIC/HEIF metadata into a separate per-image collection and displays
 capture times/sources/warnings. Original images are never re-encoded or modified.
 Missing capture times require manual timing; unknown timezones stay unknown.
-Photo-to-part mapping, clock correction, ZIP exports, and the broader pipeline
+Photo-to-part mapping, automatic clock calibration, ZIP exports, and the broader pipeline
 remain deferred. The Step 3.1 setup-plan prompt authorizes this metadata-only
 extension of the earlier scope.
 
@@ -101,3 +103,11 @@ bounded edit history. Metadata candidates are never automatically effective.
 Estimated is a reserved distinct state; no automatic estimate is computed.
 An effective-time revision lets later visual alignment detect stale inputs;
 this step does not align images or recalculate any audio processing.
+
+Step 3.3 adds `visual_clock_offset_seconds` (default zero), manual correction UI,
+and separate `image_clock_corrections`. The convention is adjusted photo time =
+raw photo time + correction; a photo device 3 seconds behind needs +3. Each
+offset change recomputes corrected wall times and increments an input revision
+for future alignment invalidation. EXIF/raw metadata, original media, effective
+audio start time, and all audio timelines/exports remain unchanged. No image is
+assigned an audio timestamp or part in this step.

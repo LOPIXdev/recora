@@ -16,7 +16,8 @@ from app.audio import analyze_segmentation
 from app.normalization import normalize_audio, file_hash
 from app.uploads import receive_lecture
 from app.exports import export_audio_parts, part_download
-from app.storage import save_audio_start_time
+from app.storage import save_audio_start_time, save_visual_clock_offset
+from app.clock_offset import MAX_OFFSET_SECONDS
 
 
 class AudioStartTimeUpdate(BaseModel):
@@ -24,6 +25,12 @@ class AudioStartTimeUpdate(BaseModel):
     time: str | None = Field(..., description="HH:MM[:SS]; null explicitly clears the effective time", max_length=8)
     date: str | None = Field(None, description="Omit to use lecture_date", max_length=10)
     timezone_offset: str | None = Field(None, description="Explicit UTC offset; omitted means unknown", max_length=6)
+
+
+class VisualClockOffsetUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    visual_clock_offset_seconds: int = Field(..., ge=-MAX_OFFSET_SECONDS, le=MAX_OFFSET_SECONDS,
+                                             description="Adjusted photo time = raw photo time + these integer seconds")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -117,6 +124,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                          payload.time, payload.date, payload.timezone_offset)
         except OSError as exc:
             raise UploadError(503, "Start time could not be saved. Check local storage.") from exc
+        finally:
+            lock.release()
+
+    @application.patch("/api/lectures/{lecture_id}/visual-clock-offset")
+    def update_visual_clock_offset(lecture_id: str, payload: VisualClockOffsetUpdate):
+        lock = application.state.processing_lock
+        if not lock.acquire(blocking=False):
+            raise UploadError(409, "Another audio processing request is active. Save clock correction when it finishes.")
+        try:
+            return save_visual_clock_offset(application.state.settings, lecture_id,
+                                             payload.visual_clock_offset_seconds)
+        except OSError as exc:
+            raise UploadError(503, "Clock correction could not be saved. Check local storage.") from exc
         finally:
             lock.release()
 

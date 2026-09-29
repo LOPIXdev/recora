@@ -17,7 +17,8 @@ health/environment diagnostics, secure session uploads, read-only audio probing,
 opt-in conservative normalization, quiet-region detection, segmentation planning,
 verified overlapping audio-part exports, and metadata retrieval/downloads.
 An explicit recording start wall-clock time can be confirmed or corrected in the
-lecture UI. Image timing alignment, clock correction, OCR, and ZIP exports remain deferred.
+lecture UI, alongside a manual photo-clock correction in seconds. Image timing
+alignment, automatic clock calibration, OCR, and ZIP exports remain deferred.
 
 ## Run on Windows
 
@@ -604,6 +605,65 @@ Tests cover time-only input and seconds, candidate overrides, unknown/explicit
 offsets, explicit different dates, invalid inputs, persisted round trips, bounded
 history, clearing, idempotence, old sessions, late probe publication, busy requests,
 and unchanged audio bytes/hashes/mtime and segment/export session data.
+
+## Step 3.3: visual clock correction
+
+In the saved lecture card, enter integer seconds under **Visual clock correction**
+and choose **Save clock correction**. Default is `+0 seconds` with source
+`default_zero`; saving explicitly records source `manual`. The convention is:
+
+```text
+adjusted_photo_time = raw_photo_time + visual_clock_offset_seconds
+```
+
+Use **+3** when the photo device is three seconds behind the audio-device clock;
+use **−5** when it is five seconds ahead. This is a clock correction, not a
+timezone setting. Recorded offsets remain unchanged and unknown zones stay unknown.
+The image table displays raw and adjusted capture times side by side.
+
+Update through `PATCH /api/lectures/{lecture_id}/visual-clock-offset`:
+
+```json
+{"visual_clock_offset_seconds": 3}
+```
+
+The session persists `visual_clock_offset_seconds`, `clock_offset_source`,
+`visual_clock_offset_revision`, and a separate `image_clock_corrections` collection.
+Example from a JPEG fixture:
+
+```json
+{
+  "image_id": "img_001",
+  "raw_capture_time": "2026-09-28T10:13:34+03:00",
+  "adjusted_capture_time": "2026-09-28T10:13:37+03:00",
+  "adjusted_capture_time_local": "2026-09-28T10:13:37",
+  "adjusted_capture_time_aware": "2026-09-28T10:13:37+03:00",
+  "timezone_known": true,
+  "offset_seconds": 3,
+  "adjustment_status": "ok",
+  "warnings": []
+}
+```
+
+Each change recomputes from raw capture time, so changes never accumulate. Zero
+restores the raw time; midnight rollover and existing fractional timestamp precision
+are preserved. Missing times remain unavailable rather than using file mtime.
+Invalid/overflowing timestamps get per-image diagnostics. Input must be integer
+JSON seconds within ±2,147,483,647; fractional numbers, strings, booleans, null,
+extra fields, and out-of-range values return 422 without saving.
+
+Offset changes increase a revision that future visual alignment must check along
+with the recording-start revision. Repeating the same value does not increase it.
+Only session JSON and corrected wall-time records change: original files, EXIF,
+raw image_metadata, audio start time, segmentation, overlaps, and exports are
+preserved. Edits during audio processing return 409. Older sessions get a default
+zero view without GET modifying their files. No new dependency, calibration,
+audio-timeline mapping, part assignment, or alignment output is added.
+
+Tests cover +3/−5/zero, persistence, noncumulative edits, known/unknown offsets,
+subseconds, date rollover, missing/invalid timestamps, unchanged originals/EXIF,
+start-time/segment/export preservation, legacy sessions, late probes, busy requests,
+invalid API input, and identical-save behavior.
 
 ## Tests
 

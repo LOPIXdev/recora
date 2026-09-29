@@ -3,7 +3,8 @@
 Status: diagnostics, lecture uploads, the upload UI, Step 2.1 audio probing, and
 Step 2.2 opt-in normalization, Step 2.3 quiet detection/boundary planning, and
 Step 2.4 verified overlapping audio-part exports, Step 3.1 image metadata, and
-Step 3.2 explicit recording start time are implemented.
+Step 3.2 explicit recording start time and Step 3.3 manual photo-clock correction
+are implemented.
 [SCOPE.md](SCOPE.md) defines the v1 responsibilities and invariants.
 
 ## Runtime and module boundaries
@@ -28,6 +29,7 @@ Keep these modules small and concrete:
 | `app/exports.py` | Implemented: saved-plan/source validation, sample cuts, AAC exports, verification and downloads |
 | `app/images.py` | Implemented: read-only JPEG/PNG/HEIF metadata, capture timestamp normalization, per-image diagnostics |
 | `app/start_time.py` | Implemented: separate recording wall-clock state, untrusted media candidates, manual confirmation/override/history |
+| `app/clock_offset.py` | Implemented: pure additive photo-clock correction; separate raw/adjusted wall times, no audio mapping |
 
 The UI uploads files, displays progress/errors, and lists verified part downloads.
 Routes resolve server-generated lecture/run/part IDs; they never accept arbitrary
@@ -185,7 +187,43 @@ the field. Every effective change increments revision; future visual alignment
 must compare its saved input revision before reuse. No alignment output or generic
 invalidation/recalculation system is created here.
 
-### Audio processing
+### Manual photo-clock correction (Step 3.3)
+
+The sign convention is `adjusted_photo_time = raw_photo_time + visual_clock_offset_seconds`.
+A photo-device clock 3 seconds behind the audio clock needs +3; 5 seconds ahead
+needs -5. This corrects clock readings, not timezones, and never changes EXIF.
+
+Session fields: `visual_clock_offset_seconds` defaults to 0;
+`clock_offset_source` defaults to `default_zero` and becomes `manual` on save;
+`visual_clock_offset_revision` defaults to 0 and increments only when the numeric
+offset changes. `calibrated` is a reserved future source; no calibration is run.
+`image_clock_corrections` is a separate derived collection keyed by image_id.
+It stores raw_capture_time, adjusted_capture_time and adjusted local/aware values,
+the applied integer offset, unchanged timezone-known flag, adjustment status,
+and warnings. `image_metadata` and all raw EXIF values stay unchanged.
+Corrections always derive from raw capture time, never a prior adjusted result.
+Recorded offsets and subseconds survive arithmetic, including date rollover.
+Missing capture times remain null/manual; filesystem mtime is never substituted.
+Invalid timestamps or date-range overflow get per-image failure diagnostics.
+
+`PATCH /api/lectures/{lecture_id}/visual-clock-offset` accepts strict JSON with
+`visual_clock_offset_seconds` as an integer, bounded symmetrically to ±2,147,483,647
+seconds for exact JSON/UI arithmetic and bounded timedelta construction. Strings,
+floats, booleans, null, extra fields, and out-of-range values return 422. No new
+dependency is required. The UI uses whole seconds and shows both raw and adjusted
+time with a +/− explanation. Updating offset atomically writes only session JSON
+and recomputes corrected wall times. Repeated identical manual saves are no-ops;
+explicitly saving zero records manual source without increasing revision.
+
+Offset edits share the existing processing lock and storage metadata lock with
+start-time edits/probe publication, preventing stale overwrites. Earlier sessions
+receive zero/default correction views on GET without being rewritten. Future
+visual alignment must save and compare both the audio_start_time revision and
+visual_clock_offset_revision before reuse; a mismatch invalidates that alignment.
+This step creates no alignment outputs, audio-relative timestamp, part ownership,
+calibration, or audio processing trigger.
+
+### Audio pipeline
 
 1. Stream uploads into controlled staging storage with size limits. Reject unsafe
    filenames and unsupported media, probe the audio, then finalize the original

@@ -94,12 +94,25 @@
           <button id="audio-start-clear" type="button">Clear recording start</button>
         </fieldset>
       </form>
+      <form id="visual-clock-form">
+        <fieldset id="visual-clock-fields">
+          <legend>Visual clock correction</legend>
+          <div class="field">
+            <label for="visual-clock-offset">Correction in seconds</label>
+            <input id="visual-clock-offset" type="number" step="1" value="0" required
+                   min="-2147483647" max="2147483647" aria-describedby="visual-clock-help">
+            <p id="visual-clock-help" class="hint">Adjusted photo time = raw photo time + correction. Use +3 if the photo clock is 3 seconds behind the audio clock; -5 if it is 5 seconds ahead.</p>
+          </div>
+          <p id="visual-clock-status" role="status" aria-live="polite"></p>
+          <button type="submit">Save clock correction</button>
+        </fieldset>
+      </form>
       <h3>Image metadata</h3>
       <p id="image-metadata-status" role="status"></p>
       <div class="image-table-scroll">
         <table id="image-metadata-table" hidden>
           <caption class="visually-hidden">Image capture times and metadata warnings</caption>
-          <thead><tr><th scope="col">Filename</th><th scope="col">Capture time</th><th scope="col">Source</th><th scope="col">Warnings</th></tr></thead>
+          <thead><tr><th scope="col">Filename</th><th scope="col">Raw capture time</th><th scope="col">Adjusted capture time</th><th scope="col">Source</th><th scope="col">Warnings</th></tr></thead>
           <tbody id="image-metadata-rows"></tbody>
         </table>
       </div>
