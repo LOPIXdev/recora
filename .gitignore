@@ -17,3 +17,19 @@ htmlcov/
 .env
 .env.*
 !.env.example
+
+# Cloudflare runtime configuration and credentials (keep outside this checkout)
+.cloudflared/
+/cloudflared/
+/secrets/
+cloudflared*.local.yml
+cloudflared*.local.yaml
+cloudflared.yml
+cloudflared.yaml
+cloudflared-token*
+tunnel-token*
+cloudflared-credentials*.json
+tunnel-credentials*.json
+# Locally managed tunnel credentials are commonly named <tunnel-UUID>.json.
+????????-????-????-????-????????????.json
+cert.pem

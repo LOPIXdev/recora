@@ -40,6 +40,10 @@ The launcher uses the repository's virtual environment and defaults to
 `127.0.0.1:8000`, with configurable host/port, one worker, no reload, and rotating
 JSON logs. See [Running on Windows](docs/RUNNING_WINDOWS.md) for settings,
 readiness, log retention, and stop/restart procedures. It does not install packages or system tools.
+For the next deployment preparation step, see
+[Cloudflare Tunnel on Windows](docs/CLOUDFLARE_TUNNEL.md): manual named-tunnel
+setup, private credential handling and verification with the same loopback origin.
+Account/domain actions and authentication remain separate user steps.
 Activation is optional; all commands use the virtual environment directly.
 To launch without the script:
 

@@ -27,8 +27,9 @@ Equivalent command from the repository:
 Normal mode uses one Uvicorn worker, no debug/autoreload, no access log, and no
 proxy-header trust. Default binding is **127.0.0.1:8000**. Open the
 [local upload page](http://127.0.0.1:8000/). Results and downloads retain the
-existing workflow. Keep this loopback binding for a future local tunnel proxy;
-this step does not configure a tunnel or authentication.
+existing workflow. Keep this loopback binding for a local tunnel proxy.
+See [CLOUDFLARE_TUNNEL.md](CLOUDFLARE_TUNNEL.md) for the separate manual named
+tunnel setup and Windows startup checks. Authentication is a subsequent step.
 
 ## Configuration and storage
 
@@ -126,4 +127,6 @@ For source editing only, run from the repository:
 This separate development command uses Uvicorn's console logging and explicit
 CLI binding. Use the normal launcher for configured binding and rotating logs.
 Never use multiple workers: processing coordination is intentionally in-process.
-No Cloudflare or authentication setup is included here.
+Tunnel preparation is documented separately in
+[CLOUDFLARE_TUNNEL.md](CLOUDFLARE_TUNNEL.md); keep the normal loopback runner as
+its origin. No authentication setup is included here.
