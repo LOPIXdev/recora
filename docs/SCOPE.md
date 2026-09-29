@@ -12,6 +12,8 @@
   recording start, with explicit range/ambiguity status and chronological preview.
 - Assign aligned images to current completed audio parts with explicit nominal
   primary ownership and per-part local timestamps, including overlap context.
+- Generate versioned factual lecture and part-scoped JSON/Markdown manifests from
+  current session metadata, including unassigned visual diagnostics.
 - Preserve the original audio bytes without modification or automatic deletion.
 - Inspect audio duration, streams, codec, and other technical properties using
   ffprobe/FFmpeg.
@@ -132,4 +134,16 @@ final endpoint belonging to the last part. All covering exported ranges receive
 an inclusion record for overlap context, with local time = global time - exported
 start. Global values remain unchanged. Unaligned images and unavailable/stale/
 invalid exports stay explicitly unassigned. Only session metadata/UI changes;
-no photo package, manifest, media copy, or export-run file is produced or edited.
+no photo package, manifest, media copy, or export-run file is produced or edited
+by Step 3.5.
+
+Step 4.1 adds manifest generation through an explicit local API action. The
+versioned contract is documented in [MANIFEST_SCHEMA.md](MANIFEST_SCHEMA.md).
+Lecture and part-scoped JSON/Markdown reuse original/master duration, effective
+start state, correction, approved plan/export ranges and established visual
+mapping. Measured part duration remains separate from timeline span. Unassigned
+visuals/warnings stay visible. JSON and Markdown share one factual object; no
+AI-derived content or transcription instructions are introduced. The action refuses
+stale/incomplete exports and stages complete manifest-only snapshots in generated
+storage. Sessions and media remain unchanged. Package assembly, media/image copy,
+ZIP/full-archive export and download UI are deferred to later steps.

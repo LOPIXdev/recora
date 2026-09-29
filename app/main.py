@@ -1,4 +1,4 @@
-"""Local upload, probe, normalization, planning, and verified part endpoints."""
+"""Local media preparation, verified audio parts, and factual manifest endpoints."""
 
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -18,6 +18,8 @@ from app.uploads import receive_lecture
 from app.exports import export_audio_parts, part_download
 from app.storage import save_audio_start_time, save_visual_clock_offset
 from app.clock_offset import MAX_OFFSET_SECONDS
+from app.manifests import generate_manifests
+from app.storage import START_METADATA_LOCK
 
 
 class AudioStartTimeUpdate(BaseModel):
@@ -221,6 +223,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def download_part(lecture_id: str, run_id: str, part_index: int):
         path, media_type = part_download(application.state.settings, lecture_id, run_id, part_index)
         return FileResponse(path, media_type=media_type, filename=path.name)
+
+    @application.post("/api/lectures/{lecture_id}/generate-manifests")
+    def manifests(lecture_id: str):
+        lock = application.state.processing_lock
+        if not lock.acquire(blocking=False):
+            raise UploadError(409, "Another audio processing request is active. Generate manifests when it finishes.")
+        try:
+            # Serialize with upload probe publication as well as audio/clock edits.
+            with START_METADATA_LOCK:
+                current_settings = application.state.settings
+                return generate_manifests(current_settings, read_session(current_settings, lecture_id))
+        except OSError as exc:
+            raise UploadError(503, "Manifest files could not be published. Check local storage.") from exc
+        finally:
+            lock.release()
 
     return application
 

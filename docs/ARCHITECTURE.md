@@ -4,7 +4,7 @@ Status: diagnostics, lecture uploads, the upload UI, Step 2.1 audio probing, and
 Step 2.2 opt-in normalization, Step 2.3 quiet detection/boundary planning, and
 Step 2.4 verified overlapping audio-part exports, Step 3.1 image metadata, and
 Step 3.2 explicit recording start time, Step 3.3 manual photo-clock correction,
-Step 3.4 global image timestamps and Step 3.5 visual-to-part mapping
+Step 3.4 global image timestamps, Step 3.5 visual-to-part mapping, and Step 4.1 manifests
 are implemented.
 [SCOPE.md](SCOPE.md) defines the v1 responsibilities and invariants.
 
@@ -33,6 +33,7 @@ Keep these modules small and concrete:
 | `app/clock_offset.py` | Implemented: pure additive photo-clock correction; separate raw/adjusted wall times, no audio mapping |
 | `app/visual_timeline.py` | Implemented: pure adjusted capture minus confirmed start, master-range/status checks, chronological global image timing; no part assignment |
 | `app/visual_parts.py` | Implemented: pure nominal primary ownership, overlap inclusions and per-part local timestamps; no media/manifest writes |
+| `app/manifests.py` | Implemented: v1 factual JSON/Markdown projection, lecture/part scope, immutable manifest-only snapshots |
 
 The UI uploads files, displays progress/errors, and lists verified part downloads.
 Routes resolve server-generated lecture/run/part IDs; they never accept arbitrary
@@ -101,11 +102,14 @@ Recora/
             audio_parts/
               part_01.m4a         implemented: AAC cut part; .mp3 for a compatible full-length copy
             part_*.stderr.txt     implemented: private export/decode diagnostics
-          <future_run_id>/
-            manifest.json         settings, tool versions, status, errors, source intervals
-            analysis/             probe, loudness, quiet regions, boundary plan
-            parts/part_001.wav    stable ordered names within each run
-            temporary/            incomplete derived output
+          manifests/
+            <snapshot_id>/        implemented: content hash of manifest filenames/bytes
+              manifest.json       implemented: factual lecture contract v1
+              manifest.md         implemented: Markdown from the same JSON object
+              part_01/
+                manifest.json     implemented: selected part, package-relative local times
+                manifest.md       implemented: selected part readable view
+            pending_<id>/         unpublished staging if a manifest write fails
 ```
 
 Lecture and run IDs are server-generated unique identifiers. Deterministic storage

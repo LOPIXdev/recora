@@ -19,7 +19,8 @@ verified overlapping audio-part exports, and metadata retrieval/downloads.
 An explicit recording start wall-clock time can be confirmed or corrected in the
 lecture UI, alongside a manual photo-clock correction in seconds. Image timestamps
 are computed on the master audio timeline and assigned to current exported audio
-parts with explicit primary ownership and local times. Image/package export,
+parts with explicit primary ownership and local times. Step 4.1 generates versioned
+lecture and part-scoped JSON/Markdown manifests. Image/package export,
 automatic clock calibration, OCR, and ZIP exports remain deferred.
 
 ## Run on Windows
@@ -778,13 +779,56 @@ status/error, and the deterministic ownership policy.
 Results are persisted only in session JSON. Original audio/images, raw EXIF,
 approved plans, generated audio files, and existing export-run JSON remain unchanged.
 GET rebuilds old or stale mapping views without writing. No new dependency,
-manifest implementation, photo/package export, copying, or re-encoding is added.
+photo/package export, copying, or re-encoding is added by Step 3.5.
 
 Tests cover Part 1/2 interiors, exact/near boundaries, overlap/exclusive ends,
 zero/final second/final endpoint, short/capped endings, unaligned images,
 deterministic ownership/arithmetic, malformed/stale/incomplete export refusal,
 edit-driven recalculation, JSON round trips, old-session reads, and unchanged
 original/generated file bytes and modification times.
+
+## Step 4.1 — Manifest contract and generation
+
+After successful processing, planning, and verified audio-part export, generate
+the factual lecture and part manifests through the API (also available in `/docs`):
+
+```powershell
+$lectureId = '<existing lecture_id>'
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/lectures/$lectureId/generate-manifests"
+```
+
+The response lists lecture-relative output paths under
+`data/lectures/<lecture_id>/generated/manifests/<snapshot_id>/`. The root contains
+`manifest.json` and `manifest.md`; each `part_NN/` subdirectory contains the same
+two names with that part's inclusions/local times. These are manifest-only folders.
+There is no media copy, image conversion, package assembly, ZIP or new download UI.
+
+The independently versioned integer `schema_version: 1` contract is documented in
+[docs/MANIFEST_SCHEMA.md](docs/MANIFEST_SCHEMA.md). A complete synthetic small
+example is checked in as [JSON](docs/examples/manifest.json) and
+[Markdown](docs/examples/manifest.md). Markdown is rendered from the same object
+serialized to JSON. Source run IDs/revisions identify the inputs; no AI-derived
+facts or generation timestamps are added.
+
+Global timestamps retain the immutable master timeline; local timestamps retain
+Step 3.5's per-part mapping. Overlap-context inclusions preserve a single primary
+owner. The original ffprobe duration remains the master duration, while each
+part records both measured file duration and its timeline span. Unassigned visuals
+remain explicit with null local times and metadata/alignment warnings. Counts are
+lecture totals in both scopes; overlapping inclusions do not inflate visual count.
+
+Incomplete/stale/invalid exports return 409 rather than a misleading manifest.
+Unknown start times and metadata failures remain diagnostic; candidates and file
+mtime are never promoted. The action shares existing processing/metadata locks,
+preserves session and all media bytes, and publishes only after every manifest is
+written. Identical snapshots are reused without modification; changed facts get
+a new snapshot while earlier ones are retained. Generation projects verified
+session metadata and does not run a new media decode/integrity check.
+
+Tests cover no images, multiple/overlapping/unaligned visuals, deterministic
+serialization/snapshot reuse, exact session timestamps, JSON/Markdown agreement,
+both scopes, partial publication/storage failures, stale export refusal, and
+unchanged sessions, originals, and generated audio files.
 
 ## Tests
 
