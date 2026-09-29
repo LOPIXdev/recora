@@ -273,6 +273,9 @@ after restart.
 
 ## Processing recovery (Step 6.1)
 
+See [storage retention policy](docs/STORAGE_POLICY.md) for protected outputs and
+the temporary-only cleanup command.
+
 `session.json` keeps one lecture-level `processing_status`: `uploaded`,
 `probing`, `probed`, `probe_failed`, `processing`, `processed`,
 `normalization_not_needed`, `processing_failed`, `planning_segments`,

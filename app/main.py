@@ -28,6 +28,7 @@ from app.packages import assemble_packages
 from app.archives import export_archives
 from app.results import prepare_results, results_view, download_result
 from app.resumable_uploads import create_upload, upload_status, put_chunk, finalize_upload, recover_uploads
+from app.storage_cleanup import cleanup_temporary
 
 
 class AudioStartTimeUpdate(BaseModel):
@@ -141,6 +142,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 except Exception as exc:
                     event("processing_failure", level=logging.ERROR, lecture_id=directory.name,
                           operation="restart_recovery", error_type=type(exc).__name__)
+        # Only explicit old temporary paths; startup precedes any active request.
+        try:
+            cleanup_temporary(application.state.settings, dry_run=False)
+        except (UploadError, OSError) as exc:
+            event("critical_dependency_failure", level=logging.ERROR,
+                  dependency="temporary_cleanup", error_type=type(exc).__name__)
         try:
             yield
         finally:
