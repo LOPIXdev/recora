@@ -18,7 +18,13 @@ def visual_filename(visual: dict, number: int) -> str:
     """Lecture-wide chronological numbering; overlaps use the same name in each part."""
     time = visual["global_time"].replace(":", "h", 1).replace(":", "m", 1) + "s"
     name = sanitize_filename(visual["stored_filename"])
-    return f"V{number:03d}_{time}_{name}"
+    prefix = f"V{number:03d}_{time}_"
+    filename = prefix + name
+    # Generated directories have long IDs. Keep the package leaf short enough
+    # for ordinary Windows paths; the full stored/original name stays in metadata.
+    if len(filename.encode("utf-16-le")) // 2 > 50:
+        filename = prefix + f"visual_{hashlib.sha256(name.encode('utf-8')).hexdigest()[:16]}{Path(name).suffix}"
+    return filename
 
 
 def _verify_media(path: Path, digest: str, size: int) -> None:

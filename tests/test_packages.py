@@ -91,6 +91,27 @@ class PackageTests(unittest.TestCase):
         md = (packages / "part_01/manifest.md").read_text(encoding="utf-8")
         self.assertIn("Package file: visuals/V001", md)
 
+    def test_long_photo_name_uses_short_package_alias_and_preserves_original(self):
+        session, root = self.lecture([2])
+        image = session["image_metadata"][0]
+        previous = image["filename"]
+        stored = "G" * 100 + ".heic"
+        (root / "original/images" / previous).rename(root / "original/images" / stored)
+        image["filename"] = stored
+        image["original_filename"] = stored
+        session["uploaded_files"]["images"][0]["filename"] = stored
+        original = root / "original/images" / stored
+        accepted = original.read_bytes()
+
+        _, packages, documents = self.assemble(session, root)
+        visual = documents[0]["parts"][0]["included_visuals"][0]
+        copied = packages / "part_01" / visual["package_filename"]
+        self.assertEqual(visual["stored_filename"], stored)
+        self.assertEqual(visual["original_filename"], stored)
+        self.assertRegex(visual["package_filename"], r"^visuals/V001_00h00m02s_visual_[0-9a-f]{16}\.heic$")
+        self.assertEqual(copied.read_bytes(), accepted)
+        self.assertEqual(original.read_bytes(), accepted)
+
     def test_overlap_shared_name_unique_primary_and_no_unrelated_visuals(self):
         session, root = self.lecture([2, 1502, 1508, None], duration=1510)
         _, packages, docs = self.assemble(session, root)

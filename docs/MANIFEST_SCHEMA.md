@@ -182,6 +182,10 @@ time (`00:12:34` becomes `00h12m34s`; fractional seconds are retained), and the 
 stored original name. The upload's original display name remains `original_filename`.
 The existing filename sanitizer normalizes the extension to lowercase; media
 bytes and format are unchanged. The number prefix prevents name collisions.
+For an unusually long stored name, the package copy uses a short deterministic
+`visual_<hash>` alias after the time prefix to keep generated Windows paths
+usable. The full `stored_filename` and `original_filename` remain in the manifest,
+and `package_filename` always gives the exact copy/ZIP member name.
 
 Unassigned visuals remain lecture-wide diagnostics with no `package_filename`;
 they are explicitly not package references and their media is not copied.
