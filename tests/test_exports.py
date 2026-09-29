@@ -30,6 +30,20 @@ FFPROBE = os.environ.get("RECORA_TEST_FFPROBE") or shutil.which("ffprobe")
 
 
 class RangeTests(unittest.TestCase):
+    def test_near_90_minute_no_silence_keeps_final_source_end(self):
+        duration = 90 * 60 + 37
+        plan = plan_boundaries(duration, [], Settings())
+        self.assertTrue(all(boundary["reason"] == "fallback_target"
+                            for boundary in plan["boundaries"]))
+        self.assertEqual([segment["global_end_seconds"] for segment in plan["segments"]],
+                         [1500.0, 3000.0, 4500.0, duration])
+        parts = export_ranges(plan, 5)
+        self.assertEqual(len(parts), 4)
+        self.assertEqual(parts[0]["global_start_seconds"], 0)
+        self.assertEqual(parts[-1]["global_end_seconds"], duration)
+        self.assertTrue(all(left["nominal_end_seconds"] == right["nominal_start_seconds"]
+                            for left, right in zip(parts, parts[1:])))
+
     def test_61_minute_plan_overlap_and_coverage(self):
         plan = plan_boundaries(3660, [], Settings())
         original = deepcopy(plan)

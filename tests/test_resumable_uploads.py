@@ -164,6 +164,34 @@ class ResumableUploadTests(unittest.TestCase):
         self.assertEqual((self.settings.data_root / "lectures" / upload_id /
                           "original/audio/lecture.wav").stat().st_size, size)
 
+    def test_long_turkish_and_duplicate_filenames_preserve_distinct_originals(self):
+        long_audio = "K" * 220 + "_İstanbul.wav"
+        image_name = "Görsel_İstanbul.JPG"
+        response = self.client.post("/api/uploads", json={"course_name": "Fizik",
+            "lecture_date": "2026-09-28", "files": [
+                {"filename": long_audio, "content_type": "audio/wav", "size_bytes": len(AUDIO)},
+                *({"filename": image_name, "content_type": "image/jpeg", "size_bytes": len(IMAGE)}
+                  for _ in range(2)),
+            ]})
+        self.assertEqual(response.status_code, 201, response.text)
+        upload_id = response.json()["upload_id"]
+        self.assertEqual(self.chunk(upload_id, 0, AUDIO, 0, len(AUDIO)).status_code, 200)
+        for index in (1, 2):
+            self.assertEqual(self.chunk(upload_id, index, IMAGE, 0, len(IMAGE)).status_code, 200)
+        with patch("app.resumable_uploads.probe_audio", return_value=FAILED_PROBE):
+            final = self.client.post(f"/api/uploads/{upload_id}/finalize")
+        self.assertEqual(final.status_code, 200, final.text)
+        session = final.json()
+        self.assertEqual(session["original_audio_filename"], "K" * 100 + ".wav")
+        self.assertEqual(session["uploaded_image_filenames"],
+                         ["Görsel_İstanbul.jpg", "Görsel_İstanbul_2.jpg"])
+        self.assertEqual([item["original_filename"] for item in session["uploaded_files"]["images"]],
+                         [image_name, image_name])
+        original = self.settings.data_root / "lectures" / upload_id / "original"
+        self.assertEqual((original / "audio" / session["original_audio_filename"]).read_bytes(), AUDIO)
+        for name in session["uploaded_image_filenames"]:
+            self.assertEqual((original / "images" / name).read_bytes(), IMAGE)
+
 
 if __name__ == "__main__":
     unittest.main()
