@@ -91,6 +91,7 @@
     showProcessing(session);
     showSegmentation(session);
     showExports(session);
+    showImages(session);
     normalizeButton.disabled = !(probe && probe.success);
     document.getElementById("lecture-status").href = `/api/lectures/${encodeURIComponent(session.lecture_id)}`;
     document.getElementById("preview-link").href = `/?lecture=${encodeURIComponent(session.lecture_id)}`;
@@ -99,6 +100,28 @@
     date.value = localToday();
     selections();
     document.getElementById("success-title").focus();
+  }
+
+  function showImages(session) {
+    const body = document.getElementById("image-metadata-rows");
+    body.replaceChildren();
+    const records = session.image_metadata;
+    document.getElementById("image-metadata-status").textContent = Array.isArray(records)
+      ? (records.length ? `${records.length} images checked` : "No images uploaded")
+      : "Image metadata was not checked for this earlier lecture.";
+    document.getElementById("image-metadata-table").hidden = !Array.isArray(records) || !records.length;
+    for (const image of Array.isArray(records) ? records : []) {
+      const row = document.createElement("tr");
+      const time = image.capture_time || "Manual timing required";
+      const values = [image.original_filename || image.filename, time,
+        image.capture_time_source || "None", (image.warnings || []).join(" ") || "OK"];
+      for (const value of values) {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        row.appendChild(cell);
+      }
+      body.appendChild(row);
+    }
   }
 
   audio.addEventListener("change", selections);

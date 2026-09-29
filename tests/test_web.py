@@ -25,6 +25,8 @@ class WebTests(unittest.TestCase):
         self.assertIn("Nominal ranges before export overlap", response.text)
         self.assertIn('id="export-button"', response.text)
         self.assertIn('id="audio-part-list"', response.text)
+        self.assertIn('id="image-metadata-table"', response.text)
+        self.assertIn('id="image-metadata-rows"', response.text)
         for path, mime in (("/static/styles.css", "text/css"), ("/static/app.js", "javascript")):
             asset = self.client.get(path)
             self.assertEqual(asset.status_code, 200)

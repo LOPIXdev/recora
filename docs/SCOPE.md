@@ -3,7 +3,7 @@
 ## Responsibilities
 
 - Accept exactly one raw lecture audio file per lecture through a browser.
-- Accept optional lecture photos and preserve them; photo processing is deferred.
+- Accept optional lecture photos, preserve them, and read image headers/EXIF.
 - Preserve the original audio bytes without modification or automatic deletion.
 - Inspect audio duration, streams, codec, and other technical properties using
   ffprobe/FFmpeg.
@@ -23,7 +23,7 @@
 
 - Transcription engines, transcripts, AI analysis, and any AI model calls.
 - ChatGPT/OpenAI API, Notion API, or other external service integrations.
-- Photo processing, OCR, EXIF analysis, or photo-to-audio matching.
+- Image conversion, OCR, photo-to-audio matching, and clock-offset calculation.
 - Databases, Docker, authentication, accounts, and multi-user operation.
 - Cloud deployment, Cloudflare configuration, and remote access setup.
 - React, Vue, Angular, Next.js, or another SPA framework.
@@ -84,5 +84,10 @@ extend nominal ends by up to five configurable seconds, and use compact AAC/M4A
 with sample-based cuts. A full-length compatible AAC/M4A or MP3 source can be
 copied unchanged. Probe/full-decode/size/duration/source-hash checks gate success
 and downloads; failed or interrupted runs stay unavailable. The UI shows ranges,
-local durations, sizes, and verified per-part downloads. Photo/EXIF processing,
-photo-to-part mapping, ZIP exports, and the broader pipeline remain deferred.
+local durations, sizes, and verified per-part downloads. Step 3.1 now reads JPEG,
+PNG, and HEIC/HEIF metadata into a separate per-image collection and displays
+capture times/sources/warnings. Original images are never re-encoded or modified.
+Missing capture times require manual timing; unknown timezones stay unknown.
+Photo-to-part mapping, clock correction, ZIP exports, and the broader pipeline
+remain deferred. The Step 3.1 setup-plan prompt authorizes this metadata-only
+extension of the earlier scope.

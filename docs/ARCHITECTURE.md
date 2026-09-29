@@ -2,14 +2,15 @@
 
 Status: diagnostics, lecture uploads, the upload UI, Step 2.1 audio probing, and
 Step 2.2 opt-in normalization, Step 2.3 quiet detection/boundary planning, and
-Step 2.4 verified overlapping audio-part exports are implemented.
+Step 2.4 verified overlapping audio-part exports and Step 3.1 image metadata are implemented.
 [SCOPE.md](SCOPE.md) defines the v1 responsibilities and invariants.
 
 ## Runtime and module boundaries
 
 One local Uvicorn process serves a FastAPI application and static HTML/CSS/JS.
 Default binding is `127.0.0.1`; the mobile-first layout does not imply LAN exposure.
-One lecture contains one audio upload and optional photos. Photos are stored only.
+One lecture contains one audio upload and optional photos. Photos are stored
+unchanged; their headers/EXIF are inspected without pixel decoding or conversion.
 No database, cloud services, frontend build system, or AI calls are needed.
 
 Keep these modules small and concrete:
@@ -24,6 +25,7 @@ Keep these modules small and concrete:
 | `app/normalization.py` | Implemented: EBU measurements, bounded gain, AAC output, integrity checks |
 | `app/segmentation.py` | Implemented: pure nominal boundary planning and export ranges; no filesystem or subprocess work |
 | `app/exports.py` | Implemented: saved-plan/source validation, sample cuts, AAC exports, verification and downloads |
+| `app/images.py` | Implemented: read-only JPEG/PNG/HEIF metadata, capture timestamp normalization, per-image diagnostics |
 
 The UI uploads files, displays progress/errors, and lists verified part downloads.
 Routes resolve server-generated lecture/run/part IDs; they never accept arbitrary
@@ -119,6 +121,37 @@ and byte count at acceptance for integrity checks.
 
 ## Workflow and audio policy
 
+### Image metadata (Step 3.1)
+
+SessionWriter reads each completed original image in the upload request's existing
+worker thread before publishing session.json. The additive `image_metadata` array
+is returned by the existing upload and lecture GET endpoints. It leaves audio
+probe/normalization/planning/export status independent. Each record has a stable
+lecture-local `img_001` ID, original and stored filenames, byte count, format,
+dimensions, selected timestamp/source, separate local/aware time, offset/known
+flag, raw time-related EXIF values, reader/status/success, warnings, manual-timing
+flag, and hash-integrity result. Existing schema version 1 fields remain intact;
+older sessions are unchanged and the UI labels them as metadata not checked.
+
+Pillow reads JPEG/PNG headers and nested EXIF. Standalone pillow-heif.open_heif
+reads primary HEIC/HEIF headers/EXIF lazily without pixel decoding, thumbnail
+access, or the plugin's orientation rewriting. No image files are written.
+Size/SHA-256 checks before/after extraction verify original integrity. Parser
+errors become per-image diagnostics; accepted uploads remain retained.
+
+Timestamp priority: valid DateTimeOriginal, then valid DateTimeDigitized (CreateDate),
+with an explicit digitization fallback warning. Only OffsetTimeOriginal or
+OffsetTimeDigitized belonging to the selected time is applied. Subseconds are
+preserved to microsecond precision; finer raw precision remains in diagnostics.
+Unknown/invalid offsets never inherit server timezone or another EXIF tag's offset.
+DateTime/OffsetTime are diagnostic only because file edit time is not capture time.
+No valid capture time means manual timing required. Stored-file mtime is recorded
+only then as a UTC filesystem fallback diagnostic, never promoted to capture time:
+multipart uploads do not preserve the source file's mtime. No clock correction,
+audio matching, OCR, or image/package export occurs here.
+
+### Audio workflow
+
 1. Stream uploads into controlled staging storage with size limits. Reject unsafe
    filenames and unsupported media, probe the audio, then finalize the original
    without overwriting an existing file. Record a selected audio stream explicitly.
@@ -178,7 +211,7 @@ and byte count at acceptance for integrity checks.
    server-generated lecture/run IDs and part indices; verify each size/hash again.
    Failures retain originals and identify incomplete outputs. ZIP/photo mapping is deferred.
 
-All times are seconds relative to the original audio's first decoded sample,
+All audio times are seconds relative to the original audio's first decoded sample,
 not wall-clock time or raw container start timestamps. Record container start
 offset and time-base details. Working-copy and export duration checks must use an
 explicit tolerance appropriate to sample/time-base precision, never hide a lost
@@ -195,11 +228,13 @@ minimum duration, target/search window, overlap, and subprocess timeouts. Valida
 settings before accepting work; thresholds require real-recording validation in
 the audio implementation phase. Normalization defaults to off.
 
-Expected minimal Python dependencies are FastAPI, Uvicorn, and `python-multipart`
+Python dependencies include FastAPI, Uvicorn, and `python-multipart`
 for browser uploads. FFmpeg and ffprobe are separately installed Windows tools.
 Use Python's standard library for paths, JSON, hashing, subprocesses, and worker
 coordination. No template engine, settings package, audio library, or queue service
-is required. Upload parsing now uses python-multipart; HTTPX2 is test-only.
+is required. Upload parsing uses python-multipart; HTTPX2 is test-only. Step 3.1
+adds Pillow 12.3.0 for JPEG/PNG headers and EXIF, and pillow-heif 1.8.0 for lazy
+HEIC/HEIF container metadata through libheif (bundled in its Windows wheel).
 
 ## Assumptions and deferred choices
 

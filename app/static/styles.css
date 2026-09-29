@@ -65,3 +65,7 @@ dd { margin: 3px 0 0; overflow-wrap: anywhere; font-size: 16px; }
 footer { margin: 20px 0 0; text-align: center; color: #657166; font-size: 12px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (min-width: 600px) { .page { padding-top: 48px; } .card { padding: 30px; } }
+:root { --image-table-border: #ddd; }
+.image-table-scroll { max-width: 100%; overflow-x: auto; }
+#image-metadata-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+#image-metadata-table th, #image-metadata-table td { padding: .6rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--image-table-border); overflow-wrap: anywhere; min-width: 8rem; }

@@ -97,7 +97,7 @@ class SessionWriter:
             self.abort()
             raise
 
-    def begin_file(self, kind: str, name: str, content_type: str):
+    def begin_file(self, kind: str, name: str, content_type: str, original_filename: str | None = None):
         if kind == "audio" and self.audio is not None:
             raise UploadError(422, "Exactly one audio file is required.")
         if kind == "images":
@@ -115,6 +115,8 @@ class SessionWriter:
         self.file = path.open("xb")
         self.kind = kind
         self.record = {"filename": name, "size_bytes": 0, "content_type": content_type}
+        if kind == "images":
+            self.record["original_filename"] = original_filename or name
         self.digest = hashlib.sha256()
 
     def write_file(self, data: bytes):
@@ -139,6 +141,12 @@ class SessionWriter:
     def commit(self, course_name: str, lecture_date: str) -> dict:
         if self.audio is None:
             raise UploadError(422, "Exactly one audio file is required.")
+        from app.images import read_image_metadata
+
+        image_metadata = [read_image_metadata(
+            safe_path(self.root, "lectures", self.lecture_id, "original", "images", image["filename"]),
+            image, f"img_{index:03d}",
+        ) for index, image in enumerate(self.images, 1)]
         session = {
             "schema_version": 1, "lecture_id": self.lecture_id,
             "course_name": course_name, "lecture_date": lecture_date,
@@ -147,6 +155,7 @@ class SessionWriter:
             "uploaded_image_filenames": [image["filename"] for image in self.images],
             "processing_status": "uploaded", "media_validation": "pending", "errors": [],
             "uploaded_files": {"audio": self.audio, "images": self.images},
+            "image_metadata": image_metadata,
         }
         pending = safe_path(self.root, "lectures", self.lecture_id, "session.pending.json")
         final = safe_path(self.root, "lectures", self.lecture_id, "session.json")

@@ -9,13 +9,14 @@ Silence stays in the recording and all part timestamps trace back to the origina
 
 The planned stack is Python, FastAPI, Uvicorn, plain HTML/CSS/JavaScript, and
 local filesystem storage. Recora v1 has no transcription, AI calls, database,
-authentication, or cloud deployment. Photos are stored only; processing is deferred.
+authentication, or cloud deployment. Original photos are preserved; Step 3.1 reads
+their image headers and EXIF capture metadata.
 
 The current implementation provides a small mobile-first lecture upload page,
 health/environment diagnostics, secure session uploads, read-only audio probing,
 opt-in conservative normalization, quiet-region detection, segmentation planning,
 verified overlapping audio-part exports, and metadata retrieval/downloads.
-Photo processing and ZIP exports remain deferred.
+Image timing alignment, clock correction, OCR, and ZIP exports remain deferred.
 
 ## Run on Windows
 
@@ -52,7 +53,7 @@ Responses omit absolute paths, environment variables, and raw tool output.
 Enter a course, keep or change the browser's local date, choose one audio file,
 and optionally choose multiple photos. The page shows the audio name/size and
 photo count without previews. `PROCESS LECTURE` uploads originals and creates a
-session only. Progress is shown using [browser upload events](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest/upload);
+session with audio and image metadata. Progress is shown using [browser upload events](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest/upload);
 controls remain disabled until the request finishes. A successful upload shows
 course, date, lecture ID, stored audio filename, image count, and a link to the
 existing JSON lecture-status endpoint. The form clears to prevent accidental
@@ -179,7 +180,7 @@ Extensions and supplied MIME types must agree with the allowlists. Missing MIME
 headers and `application/octet-stream` are accepted for browser compatibility.
 After acceptance, a read-only ffprobe check runs in the existing worker thread
 with a 30-second timeout. The POST waits for this check; other requests remain
-responsive. Upload alone does not request normalization; EXIF reading remains deferred.
+responsive. Upload alone does not request normalization; image EXIF is read separately.
 
 ### Audio probe (Step 2.1)
 
@@ -475,6 +476,69 @@ only server-generated IDs and ordered filenames. It verifies size/hash before
 serving an accepted part. The data directory remains private, not a static mount.
 There is no ZIP export, photo mapping, transcription, or remote-access change.
 
+## Step 3.1: image metadata
+
+New uploads automatically inspect each JPEG/JPG, PNG, HEIC, or HEIF original.
+The upload response and `GET /api/lectures/{lecture_id}` contain an additive
+`image_metadata` collection, and the page shows filenames, detected capture times,
+sources, and warnings. Existing lecture JSON stays unchanged; its page reports
+metadata not checked. No image/audio matching, clock offset, OCR, AI, or packaging
+is performed. Original image bytes and modification times are preserved.
+
+Priority is valid EXIF `DateTimeOriginal`, followed by valid `DateTimeDigitized`
+(also called CreateDate), with a digitization fallback warning. Each uses only its
+matching `OffsetTimeOriginal` or `OffsetTimeDigitized`. The local wall-clock value
+is always explicit; an aware timestamp exists only with a valid recorded offset.
+No server timezone is inferred. Timezone ambiguity is displayed as a warning.
+General EXIF `DateTime` is diagnostic only, since it can describe edits.
+
+Missing/invalid capture metadata means `manual_timing_required: true`; capture
+time remains null. The fallback `stored_file_mtime` is separately labeled as
+storage/upload time and never used as a capture time. Browser multipart uploads
+do not provide the original source file's modification timestamp. Raw selected
+time/offset/subsecond tags stay available in `raw_metadata`. Status distinguishes
+`ok`, `missing`, `invalid`, and `failed`; `parse_success` describes header/EXIF
+reader completion separately from the availability of a valid capture time.
+
+Two pinned runtime dependencies are added: **Pillow 12.3.0** for JPEG/PNG headers
+and EXIF decoding, and **pillow-heif 1.8.0** for native HEIC/HEIF container metadata.
+Its Windows wheel includes libheif; no separate converter installation is needed.
+The reader uses standalone lazy
+[open_heif](https://pillow-heif.readthedocs.io/en/stable/reference/API.html), without
+requesting pixels or applying orientation transforms. It never saves or re-encodes
+an image. SHA-256/size checks before and after inspection verify original integrity.
+Parser errors are isolated to the affected image and do not reject the lecture.
+
+Example from a generated JPEG fixture (selected fields):
+
+```json
+{
+  "image_id": "img_001",
+  "original_filename": "Board!.JPG",
+  "stored_filename": "Board_.jpg",
+  "image_format": "JPEG",
+  "width": 8,
+  "height": 6,
+  "capture_time_local": "2026-09-28T10:13:34",
+  "capture_time_aware": "2026-09-28T10:13:34+03:00",
+  "capture_time_source": "DateTimeOriginal",
+  "timezone_offset": "+03:00",
+  "timezone_known": true,
+  "metadata_status": "ok",
+  "parse_success": true,
+  "manual_timing_required": false,
+  "integrity_verified": true,
+  "warnings": []
+}
+```
+
+Generated tiny fixtures cover nested JPEG EXIF, missing/malformed metadata,
+PNG without EXIF, explicit/invalid offsets, digitized fallback, subseconds,
+HEIC/HEIF metadata without pixel decoding, corrupt files, stored-name collisions,
+API persistence, and unchanged original bytes/hashes/mtime. These do not substitute
+for testing device-specific metadata: upload 3–5 real iPhone photos and compare
+their capture times against Photos, including timezone-unknown cases.
+
 ## Tests
 
 Tests use the standard library's unittest runner and HTTPX2 for FastAPI's test
@@ -506,7 +570,7 @@ routes, shared locking, partial-run refusal, and restart interruption.
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Runtime dependencies are FastAPI, Uvicorn, and python-multipart. HTTPX2 is
+Runtime dependencies are FastAPI, Uvicorn, python-multipart, Pillow, and pillow-heif. HTTPX2 is
 test-only. Direct dependencies are pinned to verified versions. Streaming
 ingestion uses the documented [python-multipart callbacks](https://multipart.fastapiexpert.com/api/)
 to enforce upload bounds and control storage paths.

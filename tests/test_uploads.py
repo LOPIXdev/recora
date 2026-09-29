@@ -105,6 +105,30 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertEqual(self.jobs(), [])
 
+    def test_image_metadata_persists_original_names_collisions_and_failures(self):
+        from test_images import image_bytes
+
+        payload = image_bytes(tags={36867: "2026:09:28 10:13:34", 36881: "+03:00"})
+        response = self.post([
+            ("audio", ("lecture.wav", AUDIO, "audio/wav")),
+            ("images", ("Board!.JPG", payload, "image/jpeg")),
+            ("images", ("Board!.JPG", payload, "image/jpeg")),
+            ("images", ("broken.png", IMAGE, "image/png")),
+        ])
+        self.assertEqual(response.status_code, 201, response.text)
+        session = response.json()
+        records = session["image_metadata"]
+        self.assertEqual([r["image_id"] for r in records], ["img_001", "img_002", "img_003"])
+        self.assertEqual(records[0]["original_filename"], "Board!.JPG")
+        self.assertEqual(records[0]["stored_filename"], "Board_.jpg")
+        self.assertEqual(records[1]["stored_filename"], "Board__2.jpg")
+        self.assertEqual(records[0]["capture_time"], "2026-09-28T10:13:34+03:00")
+        self.assertEqual(records[2]["metadata_status"], "failed")
+        self.assertEqual(self.client.get(f'/api/lectures/{session["lecture_id"]}').json(), session)
+        job = self.settings.data_root / "lectures" / session["lecture_id"]
+        for record in records[:2]:
+            self.assertEqual((job / "original/images" / record["stored_filename"]).read_bytes(), payload)
+
     def test_missing_metadata_and_duplicate_fields(self):
         for fields in ({"course_name": "Physics"}, {"lecture_date": "2026-09-28"},
                        {**FIELDS, "course_name": " "}, {**FIELDS, "course_name": "x" * 201},

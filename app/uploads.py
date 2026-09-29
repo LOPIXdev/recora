@@ -101,8 +101,9 @@ class LectureMultipart:
                 filename = options["filename"].encode("latin-1").decode("utf-8")
             except UnicodeError as exc:
                 raise UploadError(422, "Filenames must use UTF-8.") from exc
+            original_filename = filename
             filename, mime = file_name_and_type(filename, self.headers.get(b"content-type", b""), self.name)
-            self.writer.begin_file(self.name, filename, mime)
+            self.writer.begin_file(self.name, filename, mime, original_filename=original_filename)
             self.is_file = True
         elif self.name not in {"course_name", "lecture_date"} or self.name in self.fields:
             raise UploadError(422, "Expected one course_name, one lecture_date, and exactly one audio file.")
