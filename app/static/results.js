@@ -7,6 +7,8 @@
   const content = document.getElementById("results-content");
   const prepare = document.getElementById("prepare-downloads");
   const rebuild = document.getElementById("rebuild-downloads");
+  const reload = document.getElementById("reload-results");
+  let loading = false;
   if (!match) {
     error.textContent = "Lecture not found.";
     error.hidden = false;
@@ -45,9 +47,19 @@
   function render(data) {
     if (data.lecture_id !== lectureId || !Array.isArray(data.parts)) throw new Error("Invalid lecture results.");
     const date = data.lecture_date.split("-").reverse().join(".");
-    document.getElementById("lecture-heading").textContent = `${data.course_name} — ${date}`;
+    document.getElementById("lecture-heading").textContent = data.course_name;
+    const lectureDay = document.getElementById("lecture-day");
+    lectureDay.dateTime = data.lecture_date;
+    lectureDay.textContent = date;
+    document.getElementById("lecture-subtitle").hidden = false;
     document.title = `${data.course_name} — Recora`;
-    state.textContent = data.status === "ready" ? "✓ Ready" : data.status === "attention_required" ? "Downloads need attention" : "Downloads not ready";
+    const labels = {
+      ready: "Downloads ready",
+      attention_required: "Downloads need attention",
+      not_prepared: "Ready to package",
+      not_ready: "Setup incomplete",
+    };
+    state.textContent = labels[data.status] || "Downloads unavailable";
     state.classList.toggle("is-ready", data.status === "ready");
     document.getElementById("master-duration").textContent = data.master_duration;
     document.getElementById("part-count").textContent = data.part_count;
@@ -62,69 +74,93 @@
     prepare.textContent = data.status === "attention_required" ? "Rebuild downloads" : "Prepare downloads";
     document.getElementById("rebuild-area").hidden = data.status !== "ready";
     const cards = document.getElementById("part-cards");
+    document.getElementById("part-downloads").hidden = !data.parts.length;
     cards.replaceChildren();
     for (const part of data.parts) {
-      const card = element("article", undefined, "card part-card");
-      card.append(element("h2", `PART ${String(part.part_index).padStart(2, "0")}`));
-      card.append(element("p", `Global: ${part.global_range}`, "part-range"));
-      card.append(element("p", `Duration: ${part.duration} · Visuals: ${part.visual_count}`, "hint"));
+      const card = element("article", undefined, "part-card");
+      const overview = element("div", undefined, "part-overview");
+      const info = element("div");
+      info.append(element("h3", `Part ${String(part.part_index).padStart(2, "0")}`));
+      info.append(element("p", part.global_range, "part-range"));
+      overview.append(info);
+      const zip = action(part.downloads.zip ? "Download Part ZIP" : "ZIP unavailable", part.downloads.zip, "secondary zip-action");
+      if (part.downloads.zip) zip.setAttribute("aria-label", `Download Part ZIP for part ${part.part_index}`);
+      overview.append(zip);
+      card.append(overview);
+
+      const details = element("details", undefined, "disclosure part-details");
+      details.append(element("summary", "Part details and individual files"));
+      details.append(element("p", `${part.duration} duration · ${part.visual_count} ${part.visual_count === 1 ? "photo" : "photos"}`, "hint"));
       const actions = element("div", undefined, "part-actions");
-      actions.append(action("Download Audio", part.downloads.audio), action("Download Manifest", part.downloads.manifest),
-        action("Download Part ZIP", part.downloads.zip, "primary zip-action"));
-      card.append(actions);
+      actions.append(action("Download Audio", part.downloads.audio, "secondary"),
+        action("Download Manifest", part.downloads.manifest, "secondary"));
+      details.append(actions);
       if (part.visuals.length) {
-        const details = element("details", undefined, "results-details visual-files");
-        details.append(element("summary", `Visual files (${part.visuals.length})`));
+        details.append(element("h4", "Photo files"));
         const list = element("ul", undefined, "visual-download-list");
         for (const visual of part.visuals) {
           const item = element("li");
-          item.append(action(visual.filename, visual.download));
+          item.append(action(visual.filename, visual.download, "secondary"));
           if (visual.inclusion === "overlap-context") item.append(element("span", "Overlap context", "hint"));
           list.append(item);
         }
         details.append(list);
-        card.append(details);
       }
+      card.append(details);
       cards.append(card);
     }
     const timeline = document.getElementById("results-timeline");
     timeline.replaceChildren(...data.visual_timeline.map(visual => element("li",
       `${visual.global_time || "Time unavailable"} — ${visual.filename}${visual.status !== "aligned" ? " · Needs timing" : ""}`)));
-    if (!data.visual_timeline.length) timeline.append(element("li", "No visuals uploaded."));
+    if (!data.visual_timeline.length) timeline.append(element("li", data.visual_count
+      ? "Photo timing will appear when the lecture is processed." : "No photos were included."));
     const archive = document.getElementById("full-archive");
+    document.getElementById("archive-area").hidden = !data.full_archive;
     archive.hidden = !data.full_archive;
     if (data.full_archive) archive.href = action("", data.full_archive).href;
     document.getElementById("archive-note").textContent = data.full_archive
-      ? `${size(data.full_archive.size_bytes)} · Includes original media and lecture metadata.` : "Full archive unavailable until downloads are prepared.";
+      ? `${size(data.full_archive.size_bytes)} · Original media, audio parts and lecture metadata` : "";
     content.hidden = false;
   }
 
   async function load(method = "GET") {
+    if (loading) return;
+    loading = true;
     const busy = method === "POST";
     error.hidden = true;
-    prepare.disabled = rebuild.disabled = true;
+    prepare.disabled = rebuild.disabled = reload.disabled = true;
     if (busy) {
-      state.textContent = "Preparing downloads…";
+      state.textContent = "Creating download packages…";
       state.classList.remove("is-ready");
       content.setAttribute("aria-busy", "true");
+      state.focus();
+    } else {
+      state.textContent = "Loading lecture…";
     }
     try {
       const response = await fetch(`${base}/${busy ? "prepare-results" : "results"}`, { method, cache: "no-store" });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Lecture downloads are unavailable.");
       render(data);
+      if (document.activeElement === reload) state.focus();
+      reload.hidden = true;
     } catch (failure) {
-      error.textContent = failure.message || "Downloads could not be loaded. Check the local connection and retry.";
+      error.textContent = failure instanceof TypeError
+        ? "Could not connect to RECORA. Check your connection and try again."
+        : failure.message || "Downloads could not be loaded. Try again.";
       error.hidden = false;
       error.focus();
-      state.textContent = "Downloads unavailable";
+      state.textContent = busy ? "Packaging needs attention" : "Downloads unavailable";
       state.classList.remove("is-ready");
+      reload.hidden = busy;
     } finally {
-      prepare.disabled = rebuild.disabled = false;
+      loading = false;
+      prepare.disabled = rebuild.disabled = reload.disabled = false;
       content.removeAttribute("aria-busy");
     }
   }
   prepare.addEventListener("click", () => load("POST"));
   rebuild.addEventListener("click", () => load("POST"));
+  reload.addEventListener("click", () => load());
   load();
 })();

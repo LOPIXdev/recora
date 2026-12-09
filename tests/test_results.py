@@ -51,6 +51,7 @@ class ResultsTests(unittest.TestCase):
         self.assertIn('width=device-width, initial-scale=1, viewport-fit=cover', page.text)
         self.assertIn('id="part-cards"', page.text)
         self.assertIn('id="full-archive"', page.text)
+        self.assertIn('rel="icon" href="/static/assets/favicon.svg?v=', page.text)
         self.assertIn("Visual Timeline", page.text)
         self.assertNotIn("PROCESS LECTURE", page.text)
         self.assertEqual(page.headers["cache-control"], "no-store")

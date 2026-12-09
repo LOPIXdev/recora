@@ -1,10 +1,12 @@
+from hashlib import sha256
 from pathlib import Path
+import re
 import tempfile
 import unittest
 
 from fastapi.testclient import TestClient
 
-from app.config import Settings
+from app.config import PROJECT_ROOT, Settings
 from app.main import create_app
 
 
@@ -19,7 +21,7 @@ class WebTests(unittest.TestCase):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("text/html", response.headers["content-type"])
-        self.assertIn("PROCESS LECTURE", response.text)
+        self.assertIn('id="submit-label">Process lecture', response.text)
         self.assertIn('id="plan-button"', response.text)
         self.assertIn('id="segmentation-preview"', response.text)
         self.assertIn("Nominal ranges before export overlap", response.text)
@@ -41,10 +43,37 @@ class WebTests(unittest.TestCase):
         self.assertIn('id="visual-parts-rows"', response.text)
         self.assertIn("Primary Part", response.text)
         self.assertIn("Part-local", response.text)
-        for path, mime in (("/static/styles.css", "text/css"), ("/static/app.js", "javascript")):
+        self.assertIn('id="advanced-settings"', response.text)
+        self.assertIn('id="audio" name="audio" type="file" required', response.text)
+        self.assertIn('id="photos" name="images" type="file" multiple', response.text)
+        self.assertIn('id="remove-audio"', response.text)
+        self.assertIn('id="clear-photos"', response.text)
+        for path, mime in (("/static/styles.css", "text/css"), ("/static/app.js", "javascript"),
+                           ("/static/assets/recora-mark.svg", "image/svg+xml")):
             asset = self.client.get(path)
             self.assertEqual(asset.status_code, 200)
             self.assertIn(mime, asset.headers["content-type"])
+
+    def test_home_references_the_served_favicon(self):
+        path = "/static/assets/favicon.svg"
+        self.assertIn(f'rel="icon" href="{path}?v=', self.client.get("/").text)
+        icon = self.client.get(path)
+        self.assertEqual(icon.status_code, 200)
+        self.assertIn("image/svg+xml", icon.headers["content-type"])
+
+    def test_page_assets_use_current_content_versions(self):
+        static = PROJECT_ROOT / "app/static"
+        for page, script in (("index.html", "app.js"), ("results.html", "results.js")):
+            html = (static / page).read_text(encoding="utf-8")
+            urls = re.findall(r'(?:src|href)="/static/([^"]+)"', html)
+            self.assertCountEqual([url.split("?")[0] for url in urls],
+                                  [script, "styles.css", "assets/recora-mark.svg", "assets/favicon.svg"])
+            for url in urls:
+                name, _, version = url.partition("?v=")
+                with self.subTest(page=page, asset=name):
+                    content = (static / name).read_text(encoding="utf-8")
+                    self.assertEqual(version, sha256(content.encode()).hexdigest()[:12],
+                                     f"Update the version of {name} in {page} after editing the asset.")
 
     def test_static_mount_does_not_expose_backend_or_upload_data(self):
         private = self.root / "data/lectures/private.txt"

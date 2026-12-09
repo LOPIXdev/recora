@@ -9,7 +9,13 @@
   const photos = document.getElementById("photos");
   const progress = document.getElementById("upload-progress");
   const progressBar = document.getElementById("progress-bar");
+  const progressTrack = document.getElementById("progress-track");
+  const uploadPercent = document.getElementById("upload-percent");
   const progressMessage = document.getElementById("progress-message");
+  const submitLabel = document.getElementById("submit-label");
+  const removeAudio = document.getElementById("remove-audio");
+  const clearPhotos = document.getElementById("clear-photos");
+  const photoSelection = document.getElementById("photo-selection");
   const error = document.getElementById("upload-error");
   const success = document.getElementById("upload-success");
   let uploading = false;
@@ -18,9 +24,12 @@
   const retryButton = document.getElementById("retry-button");
   const restartButton = document.getElementById("restart-button");
   const processingMessage = document.getElementById("success-processing");
+  const lifecycle = document.getElementById("lifecycle-state");
+  const lifecycleError = document.getElementById("lifecycle-error");
   const processedDownload = document.getElementById("processed-download");
   const planButton = document.getElementById("plan-button");
   const segmentationMessage = document.getElementById("success-segmentation");
+  let canNormalize = false;
   let canPlan = false;
   let canExport = false;
   const exportButton = document.getElementById("export-button");
@@ -53,9 +62,20 @@
   function selections() {
     error.hidden = true;
     const file = audio.files[0];
-    document.getElementById("audio-selection").textContent = file ? `${file.name} · ${fileSize(file.size)}` : "No audio selected";
-    const count = photos.files.length;
-    document.getElementById("photo-count").textContent = `${count} ${count === 1 ? "photo" : "photos"} selected`;
+    document.getElementById("audio-selection").textContent = file ? `${file.name} · ${fileSize(file.size)}` : "";
+    document.getElementById("audio-picker-label").textContent = file ? "Replace audio" : "Choose audio";
+    removeAudio.hidden = !file;
+    const selectedPhotos = Array.from(photos.files);
+    const count = selectedPhotos.length;
+    document.getElementById("photo-count").textContent = count ? `${count} ${count === 1 ? "photo" : "photos"} selected` : "";
+    document.getElementById("photos-picker-label").textContent = count ? "Replace photos" : "Choose photos";
+    clearPhotos.hidden = photoSelection.hidden = !count;
+    if (!count) photoSelection.open = false;
+    document.getElementById("photo-files").replaceChildren(...selectedPhotos.map(photo => {
+      const item = document.createElement("li");
+      item.textContent = `${photo.name} · ${fileSize(photo.size)}`;
+      return item;
+    }));
   }
 
   function showError(message) {
@@ -69,9 +89,10 @@
     fields.disabled = value;
     startFields.disabled = value;
     clockFields.disabled = value;
-    form.setAttribute("aria-busy", String(value));
+    normalizeButton.disabled = value || !canNormalize;
     planButton.disabled = value || !canPlan;
     exportButton.disabled = value || !canExport;
+    retryButton.disabled = restartButton.disabled = value;
   }
 
   function showSuccess(session) {
@@ -92,6 +113,7 @@
     };
     for (const [id, value] of Object.entries(values)) document.getElementById(id).textContent = value;
     const probe = session.audio_probe;
+    canNormalize = Boolean(probe && probe.success);
     const media = probe && probe.media_metadata;
     let summary = "Not yet checked";
     if (probe && probe.success && media) {
@@ -114,7 +136,6 @@
     showVisualTimeline(session);
     showVisualParts(session);
     showLifecycle(session);
-    normalizeButton.disabled = !(probe && probe.success);
     document.getElementById("lecture-status").href = `/api/lectures/${encodeURIComponent(session.lecture_id)}`;
     document.getElementById("preview-link").href = `/?lecture=${encodeURIComponent(session.lecture_id)}`;
     document.getElementById("results-link").href = `/lectures/${encodeURIComponent(session.lecture_id)}`;
@@ -127,37 +148,64 @@
   }
 
   function showLifecycle(session) {
-    const state = session.processing_status || "uploaded";
-    document.getElementById("lifecycle-state").textContent = `Processing state: ${state.replaceAll("_", " ")} · Last completed: ${(session.last_successful_state || "uploaded").replaceAll("_", " ")}`;
-    const error = document.getElementById("lifecycle-error");
-    error.textContent = session.current_error || "";
-    error.hidden = !session.current_error;
+    lifecycle.textContent = stateLabel(session.processing_status);
+    document.getElementById("last-step").textContent = stateLabel(session.last_successful_state);
+    setLifecycleError(session.current_error || "");
     retryButton.hidden = !session.retryable;
     restartButton.hidden = !(session.audio_probe && session.audio_probe.success);
   }
 
-  async function recoveryAction(path, button) {
+  function stateLabel(state) {
+    const labels = {
+      uploaded: "Originals saved",
+      probing: "Inspecting audio…",
+      probed: "Audio checked",
+      processing: "Checking audio levels…",
+      normalization_not_needed: "Audio level checked",
+      processed: "Audio normalized",
+      planning_segments: "Planning segments…",
+      segments_planned: "Segments planned",
+      exporting_segments: "Exporting audio parts…",
+      segments_exported: "Audio parts ready",
+      generating_manifests: "Writing manifests…",
+      manifests_ready: "Manifests ready",
+      generating_archives: "Creating download packages…",
+      ready: "Downloads ready",
+      probe_failed: "Audio inspection interrupted or failed",
+      processing_failed: "Normalization interrupted or failed",
+      planning_failed: "Planning interrupted or failed",
+      export_failed: "Part export interrupted or failed",
+      manifests_failed: "Manifest creation interrupted or failed",
+      archives_failed: "Packaging interrupted or failed",
+    };
+    return labels[state || "uploaded"];
+  }
+
+  function setLifecycleError(message) {
+    lifecycleError.textContent = message;
+    lifecycleError.hidden = !message;
+  }
+
+  async function recoveryAction(path) {
     if (uploading || !lastLecture) return;
+    const lectureUrl = `/api/lectures/${encodeURIComponent(lastLecture)}`;
     setBusy(true);
-    retryButton.disabled = true;
-    restartButton.disabled = true;
+    lifecycle.textContent = path === "retry" ? "Retrying the failed step…" : "Restarting from the original recording…";
+    setLifecycleError("");
     try {
-      const response = await fetch(`/api/lectures/${encodeURIComponent(lastLecture)}/${path}`, { method: "POST" });
-      const session = await response.json();
-      if (!response.ok) throw new Error(typeof session.detail === "string" ? session.detail : "Processing request failed.");
-      showSuccess(session);
+      await jsonRequest(`${lectureUrl}/${path}`, { method: "POST" });
+      showSuccess(await jsonRequest(lectureUrl));
     } catch (failure) {
-      document.getElementById("lifecycle-error").textContent = failure.message || "Request failed. Check lecture status before retrying.";
-      document.getElementById("lifecycle-error").hidden = false;
+      lifecycle.textContent = "Recovery needs attention";
+      setLifecycleError(failure.message || "Request failed. Check lecture status before retrying.");
+      lifecycleError.focus();
     } finally {
       setBusy(false);
-      retryButton.disabled = false;
-      restartButton.disabled = false;
     }
   }
 
-  retryButton.addEventListener("click", () => recoveryAction("retry", retryButton));
-  restartButton.addEventListener("click", () => recoveryAction("restart-processing", restartButton));
+  retryButton.addEventListener("click", () => recoveryAction("retry"));
+  restartButton.addEventListener("click", () => recoveryAction("restart-processing"));
 
   function showImages(session) {
     const body = document.getElementById("image-metadata-rows");
@@ -166,7 +214,7 @@
     document.getElementById("image-metadata-status").textContent = Array.isArray(records)
       ? (records.length ? `${records.length} images checked` : "No images uploaded")
       : "Image metadata was not checked for this earlier lecture.";
-    document.getElementById("image-metadata-table").hidden = !Array.isArray(records) || !records.length;
+    body.closest(".image-table-scroll").hidden = !Array.isArray(records) || !records.length;
     const corrections = new Map((session.image_clock_corrections || []).map((record) => [record.image_id, record]));
     for (const image of Array.isArray(records) ? records : []) {
       const row = document.createElement("tr");
@@ -190,7 +238,7 @@
     const rows = timeline && Array.isArray(timeline.visuals) ? timeline.visuals : [];
     const body = document.getElementById("visual-timeline-rows");
     body.replaceChildren();
-    document.getElementById("visual-timeline-table").hidden = !rows.length;
+    body.closest(".image-table-scroll").hidden = !rows.length;
     document.getElementById("visual-timeline-status").textContent = rows.length
       ? `${timeline.aligned_count} aligned · ${rows.length - timeline.aligned_count} need attention · Aligned rows sorted by global audio time`
       : "No image timestamps available.";
@@ -211,7 +259,7 @@
     const rows = mapping && Array.isArray(mapping.visuals) ? mapping.visuals : [];
     const body = document.getElementById("visual-parts-rows");
     body.replaceChildren();
-    document.getElementById("visual-parts-table").hidden = !rows.length;
+    body.closest(".image-table-scroll").hidden = !rows.length;
     document.getElementById("visual-parts-status").textContent = !mapping
       ? "Part mapping unavailable."
       : mapping.status === "ready" ? `${mapping.mapped_count} images mapped to exported parts`
@@ -264,8 +312,6 @@
       return;
     }
     const lectureId = lastLecture;
-    const normalizeWasDisabled = normalizeButton.disabled;
-    normalizeButton.disabled = true;
     setBusy(true);
     clockStatus.textContent = "Saving clock correction…";
     try {
@@ -283,7 +329,6 @@
       clockStatus.textContent = failure.message || "Clock correction could not be saved. Check lecture status before retrying.";
     } finally {
       setBusy(false);
-      normalizeButton.disabled = normalizeWasDisabled;
     }
   });
 
@@ -303,8 +348,6 @@
       timezone_offset: startOffset.value.trim() || null,
     };
     const lectureId = lastLecture;
-    const normalizeWasDisabled = normalizeButton.disabled;
-    normalizeButton.disabled = true;
     setBusy(true);
     startStatus.textContent = "Saving recording start…";
     try {
@@ -320,7 +363,6 @@
       startStatus.textContent = failure.message || "Recording start could not be saved. Check lecture status before retrying.";
     } finally {
       setBusy(false);
-      normalizeButton.disabled = normalizeWasDisabled;
     }
   }
 
@@ -332,6 +374,44 @@
 
   audio.addEventListener("change", selections);
   photos.addEventListener("change", selections);
+  const audioField = document.getElementById("audio-field");
+  audioField.addEventListener("dragover", (event) => {
+    if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = uploading ? "none" : "copy";
+    audioField.toggleAttribute("data-dragging", !uploading);
+  });
+  audioField.addEventListener("dragleave", (event) => {
+    if (!audioField.contains(event.relatedTarget)) audioField.removeAttribute("data-dragging");
+  });
+  audioField.addEventListener("drop", (event) => {
+    event.preventDefault();
+    audioField.removeAttribute("data-dragging");
+    if (uploading) return;
+    const files = event.dataTransfer.files;
+    if (!files.length) return;
+    if (files.length !== 1) {
+      showError("Drop one audio recording at a time.");
+      return;
+    }
+    try {
+      audio.files = files;
+    } catch {
+      showError("Use Choose audio to select your recording.");
+      return;
+    }
+    selections();
+  });
+  removeAudio.addEventListener("click", () => {
+    audio.value = "";
+    selections();
+    audio.focus();
+  });
+  clearPhotos.addEventListener("click", () => {
+    photos.value = "";
+    selections();
+    photos.focus();
+  });
   course.addEventListener("input", () => course.setCustomValidity(""));
 
   function showProcessing(session) {
@@ -340,9 +420,9 @@
     planButton.disabled = uploading || !canPlan;
     processedDownload.hidden = true;
     if (!processing) {
-      processingMessage.textContent = "Not requested";
+      processingMessage.textContent = "Adjusts low recording levels when needed.";
     } else if (processing.success && processing.status === "not_needed") {
-      processingMessage.textContent = "Normalization skipped · Original unchanged · No gain or re-encoding";
+      processingMessage.textContent = "The original recording passed the level check.";
       if (processing.warnings && processing.warnings.length) processingMessage.textContent += " · Check status for warnings";
       processedDownload.href = `/api/lectures/${encodeURIComponent(session.lecture_id)}/processed-audio`;
       processedDownload.textContent = "Download original audio →";
@@ -351,7 +431,7 @@
       const before = Number(processing.input_duration_seconds).toFixed(2);
       const after = Number(processing.output_duration_seconds).toFixed(2);
       const gain = Number(processing.parameters.gain_filter.gain_db).toFixed(2);
-      processingMessage.textContent = `Processed successfully · Low-level boost +${gain} dB · ${before}s → ${after}s`;
+      processingMessage.textContent = `Normalized · +${gain} dB · ${before}s → ${after}s`;
       if (processing.warnings && processing.warnings.length) processingMessage.textContent += " · Check status for warnings";
       processedDownload.href = `/api/lectures/${encodeURIComponent(session.lecture_id)}/processed-audio`;
       processedDownload.hidden = false;
@@ -384,7 +464,7 @@
     segments.replaceChildren();
     boundaries.replaceChildren();
     if (!analysis) {
-      segmentationMessage.textContent = "Not requested";
+      segmentationMessage.textContent = "Available after the audio level check.";
       return;
     }
     if (!analysis.success || !analysis.plan) {
@@ -421,7 +501,7 @@
     results.hidden = true;
     list.replaceChildren();
     if (!exports) {
-      exportStatus.textContent = "Not exported";
+      exportStatus.textContent = "Available after planning segments.";
       return;
     }
     if (!exports.success || !Array.isArray(exports.parts) || !/^[0-9a-f]{32}$/.test(exports.run_id)) {
@@ -448,9 +528,8 @@
 
   exportButton.addEventListener("click", async () => {
     if (uploading || !lastLecture || !canExport) return;
-    normalizeButton.disabled = true;
     setBusy(true);
-    exportStatus.textContent = "Exporting and verifying audio parts… This may take several minutes.";
+    exportStatus.textContent = "Exporting and verifying audio parts…";
     document.getElementById("export-results").hidden = true;
     try {
       const response = await fetch(`/api/lectures/${encodeURIComponent(lastLecture)}/export-parts`, { method: "POST" });
@@ -458,19 +537,19 @@
       if (!response.ok) throw new Error(typeof session.detail === "string" ? session.detail : "Export request failed.");
       showExports(session);
       showVisualParts(session);
+      showLifecycle(session);
     } catch (failure) {
-      exportStatus.textContent = `${failure.message || "Connection lost."} Check lecture status before retrying. Source audio retained.`;
+      exportStatus.textContent = "Export needs attention.";
+      setLifecycleError(failure.message || "Check lecture status before retrying.");
     } finally {
       setBusy(false);
-      normalizeButton.disabled = false;
     }
   });
 
   planButton.addEventListener("click", async () => {
     if (uploading || !lastLecture || !canPlan) return;
-    normalizeButton.disabled = true;
     setBusy(true);
-    segmentationMessage.textContent = "Analyzing quiet regions… This may take several minutes.";
+    segmentationMessage.textContent = "Analyzing quiet regions to plan segments…";
     try {
       const response = await fetch(`/api/lectures/${encodeURIComponent(lastLecture)}/plan-segments`, { method: "POST" });
       const session = await response.json();
@@ -478,20 +557,20 @@
       showSegmentation(session);
       showExports(session);
       showVisualParts(session);
+      showLifecycle(session);
     } catch (failure) {
-      segmentationMessage.textContent = `${failure.message || "Connection lost."} Check lecture status before retrying. Audio retained.`;
+      segmentationMessage.textContent = "Segment planning needs attention.";
+      setLifecycleError(failure.message || "Check lecture status before retrying.");
     } finally {
       setBusy(false);
-      normalizeButton.disabled = false;
     }
   });
 
   normalizeButton.addEventListener("click", async () => {
     if (uploading || !lastLecture) return;
     const lectureId = lastLecture;
-    normalizeButton.disabled = true;
     setBusy(true);
-    processingMessage.textContent = "Measuring and processing audio… This may take several minutes.";
+    processingMessage.textContent = "Checking levels and applying normalization if needed…";
     try {
       const response = await fetch(`/api/lectures/${encodeURIComponent(lectureId)}/normalize`, { method: "POST" });
       const session = await response.json();
@@ -500,11 +579,12 @@
       showSegmentation(session);
       showExports(session);
       showVisualParts(session);
+      showLifecycle(session);
     } catch (failure) {
-      processingMessage.textContent = `${failure.message || "Connection lost."} Check lecture status before retrying. Originals retained.`;
+      processingMessage.textContent = "Audio processing needs attention.";
+      setLifecycleError(failure.message || "Check lecture status before retrying.");
     } finally {
       setBusy(false);
-      normalizeButton.disabled = false;
     }
   });
 
@@ -542,10 +622,7 @@
       request.setRequestHeader("Content-Range", `bytes ${start}-${end - 1}/${file.size}`);
       request.setRequestHeader("X-Chunk-SHA256", digest);
       request.upload.addEventListener("progress", (event) => {
-        if (event.lengthComputable) {
-          progressBar.value = Math.min(100, Math.round((completed + event.loaded) / total * 100));
-          progressMessage.textContent = `Uploading… ${progressBar.value}%`;
-        }
+        if (event.lengthComputable) showUploadPercent(completed + event.loaded, total);
       });
       request.addEventListener("load", () => {
         if (request.status === 200) resolve();
@@ -563,6 +640,12 @@
     });
   }
 
+  function showUploadPercent(bytes, total) {
+    progressBar.value = Math.min(99, Math.floor(bytes / total * 100));
+    uploadPercent.textContent = `${progressBar.value}%`;
+    progressTrack.hidden = false;
+  }
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (uploading) return;
@@ -578,15 +661,21 @@
       files: files.map(file => [file.name, file.size, file.type]) });
     const total = files.reduce((sum, file) => sum + file.size, 0);
     if (files.some(file => !file.size)) {
-      showError("Selected files must not be empty.");
+      showError("One of the selected photos is empty. Replace or clear the photos to continue.");
+      return;
+    }
+    if (!window.crypto?.subtle) {
+      showError("Open RECORA over HTTPS or from localhost to upload files.");
       return;
     }
     error.hidden = true;
     success.hidden = true;
     progress.hidden = false;
-    progressBar.value = 0;
+    progressTrack.hidden = true;
     progressMessage.textContent = "Preparing upload…";
+    submitLabel.textContent = "Processing lecture…";
     setBusy(true);
+    progressMessage.focus();
     try {
       let state;
       if (pendingUpload && pendingUpload.fingerprint === fingerprint) {
@@ -606,6 +695,8 @@
       }
       if (state.status !== "finalized") {
         if (!Array.isArray(state.files) || state.files.length !== files.length) throw new Error("Upload session metadata is invalid.");
+        progressMessage.textContent = "Uploading lecture files…";
+        let previousBytes = 0;
         for (let index = 0; index < files.length; index++) {
           if (state.files[index].offset > 0) {
             const first = await files[index].slice(0, Math.min(state.chunk_bytes, files[index].size)).arrayBuffer();
@@ -623,8 +714,8 @@
               .map(value => value.toString(16).padStart(2, "0")).join("");
             let failure;
             for (let attempt = 0; attempt < 3; attempt++) {
-              const completed = files.slice(0, index).reduce((sum, file) => sum + file.size, 0) + start;
-              progressMessage.textContent = `Uploading… ${Math.round(completed / total * 100)}%`;
+              const completed = previousBytes + start;
+              showUploadPercent(completed, total);
               try {
                 await sendChunk(state.upload_id, index, files[index], start, end, hash, completed, total);
                 failure = null;
@@ -640,12 +731,13 @@
             if (state.status === "finalized") break;
             state = await jsonRequest(`/api/uploads/${state.upload_id}`);
           }
+          if (state.status === "finalized") break;
+          previousBytes += files[index].size;
         }
       }
-      progressBar.value = 100;
-      progressMessage.textContent = "Upload complete. Saving lecture…";
-      await new Promise(resolve => setTimeout(resolve, 250));
-      progressMessage.textContent = "Processing: checking audio and image metadata…";
+      progressTrack.hidden = true;
+      progressMessage.textContent = state.status === "finalized"
+        ? "Loading the saved lecture…" : "Saving originals and inspecting the media…";
       let session;
       if (state.status === "finalized") {
         session = await jsonRequest(`/api/lectures/${state.lecture_id}`);
@@ -663,10 +755,15 @@
       progress.hidden = true;
       showSuccess(session);
     } catch (failure) {
-      progressMessage.textContent = "Failed. Select the same files and submit to resume.";
-      showError(failure.message || "Upload failed. Select the same files and try again.");
+      progressTrack.hidden = true;
+      const canResume = pendingUpload && pendingUpload.fingerprint === fingerprint;
+      progress.hidden = !canResume;
+      progressMessage.textContent = canResume ? "Upload interrupted. Process again with the original files to resume." : "";
+      showError(failure instanceof TypeError ? "Could not connect to RECORA. Check your connection and try again."
+        : failure.message || "The upload could not finish. Try again.");
     } finally {
       setBusy(false);
+      submitLabel.textContent = "Process lecture";
     }
   });
 
@@ -684,8 +781,7 @@
   fields.disabled = false;
   if (pendingUpload && /^[0-9a-f]{32}$/.test(pendingUpload.uploadId || "")) {
     progress.hidden = false;
-    progressBar.removeAttribute("value");
-    progressMessage.textContent = "Incomplete upload saved. Select the same audio and photos, then submit to resume.";
+    progressMessage.textContent = "An upload is saved. Reselect the same files and choose Process lecture to resume.";
   }
   const lectureId = new URLSearchParams(window.location.search).get("lecture");
   if (lectureId && /^[0-9a-f]{32}$/.test(lectureId)) {

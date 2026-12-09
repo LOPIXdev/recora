@@ -141,6 +141,25 @@ class RuntimeTests(unittest.TestCase):
                          "processing_completion", "processing_failure"):
             self.assertIn(required, events)
 
+    def test_probe_retry_persists_result_and_preserves_original(self):
+        with TestClient(create_app(self.settings)) as client:
+            session = self.upload(client)
+            lecture_id = session["lecture_id"]
+            self.assertEqual(session["processing_status"], "probe_failed")
+            probe = {"status": "success", "success": True, "error": None,
+                     "media_metadata": {"duration_seconds": 1.0}}
+            with patch("app.main.probe_audio", return_value=probe):
+                response = client.post(f"/api/lectures/{lecture_id}/retry")
+
+            self.assertEqual(response.status_code, 200, response.text)
+            saved = read_session(self.settings, lecture_id)
+            self.assertEqual(saved["processing_status"], "probed")
+            self.assertEqual(saved["audio_probe"], probe)
+            self.assertFalse(saved["retryable"])
+            self.assertFalse(client.app.state.processing_lock.locked())
+            original = self.settings.data_root / "lectures" / lecture_id / "original/audio/private-lecture.wav"
+            self.assertEqual(original.read_bytes(), AUDIO)
+
     def test_normalization_and_export_failure_retry_preserve_original(self):
         with TestClient(create_app(self.settings)) as client:
             session = self.upload(client)

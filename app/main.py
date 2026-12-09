@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.config import Settings, load_settings
 from app.diagnostics import system_status
 from app.logging_setup import event, processing_job
-from app.storage import (LECTURE_ID, UploadError, read_session, safe_path, save_processing,
+from app.storage import (LECTURE_ID, UploadError, read_session, safe_path, save_probe, save_processing,
                          save_segmentation, save_exports, save_state, TRANSIENT_STATES)
 from app.audio import analyze_segmentation
 from app.audio import probe_audio

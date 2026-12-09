@@ -11,6 +11,7 @@ htmlcov/
 # Uploads, generated media, temporary data
 /data/
 /logs/
+/temp/
 
 # Local settings and environment files
 /config.local.json
